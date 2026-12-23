@@ -78,3 +78,42 @@ The Mac suite passes 27 synthetic tests (one separate private-document test skip
 A live Mac UI check drew a region around a sentence, obtained the correct preview, copied an individual word, and cleared the cache. The displayed storage count fell to zero and the open PDF remained available. Phone tap handling uses PDF character ranges; this improves selection specificity but does not guarantee correct OCR for every scan or reading order for arbitrary tables/columns.
 
 A physical iPhone test run was attempted but could not launch while the device was locked. It was cancelled rather than counted as a pass. On-device touch-gesture usability and the physical-device integration run remain pending; simulator and Mac results above are verified.
+
+## Reliability and safety review (December 2026)
+
+Testing moved to GitHub Actions, which runs both suites on every push. The first run, on the unmodified 0.3.0 source, failed six assertions on macOS 15. The cause was in the tests: they released a `PDFDocument` while still using its page, and PDFKit then misreads the page. The app's own focused OCR had the same pattern and now keeps its document alive.
+
+Defects found and fixed, each with a synthetic regression test:
+
+- A page updated by OCR lost its annotations, form values, and links, and bookmarks were dropped for the whole document. All are now kept, at every rotation and with non-zero crop origins. Comment pop-ups are neither lost nor repeated.
+- Text in form fields and typed notes was invisible to OCR and could not be copied.
+- Pausing a retry on a finished document left no way to resume it. Retrying a page that had failed discarded its embedded text.
+- An OCR refresh turned off fit-to-window, and could cancel a search's jump to its first result.
+- Rebuilt page backgrounds were stored uncompressed. A page with extreme proportions could exceed usable raster sizes.
+- PDFs were read and rewritten on the main thread. Long documents now also show the visible page first.
+
+The Mac bundle now runs in the App Sandbox. A CI smoke test opens the synthetic sample in the signed bundle and confirms that recognized text is saved inside the container and that text saved by an unsandboxed build is removed.
+
+### Tests of the running apps
+
+The built Mac app and the iPhone simulator app were then driven with real clicks, drags, and taps, using PDFs made by ReportLab, pikepdf, and pyHanko and checking saved copies with qpdf and Poppler. These scripts were temporary and are not in the repository. They found five defects, now fixed:
+
+- A PDF dropped on the window while another was open was ignored, because `PDFView` claims file drops and refuses them.
+- Recognized text was saved only when every page had succeeded. Finished pages are now saved during long documents and on quitting or opening another PDF; reopening continues with the rest.
+- Text that reads up, down, or upside down on the page was recognized but written as horizontal text, so it could not be selected, searched, or copied properly. It now follows its own direction, and Recognize Area returns it in reading order.
+- On iPhone, a tapped word was selected but not highlighted.
+- On iPhone, tapping empty space did not clear the selection, which also held back newly recognized text.
+
+Results on GitHub's macOS 15 runners:
+
+- Dragging from Finder works on an empty window and over an open PDF.
+- A 300-page scan finished in 551 seconds, with the first page ready after about 5. Every page's text was in the saved copy exactly once, and reopening took 2 seconds. The slowest accessibility response in any run was 0.6 seconds.
+- During 200-page scans the memory footprint stayed between 200 and 230 MB, with only two live documents: the one on screen and the one being recognized. Resident size reads much higher (up to 1,150 MB) because it includes shared libraries and freed memory.
+- Quitting partway by Command-Q, by closing the window, or by script took about 1 second and kept every finished page.
+- A stamp, highlight, reply, form fields, links, bookmarks, a rotated and cropped page, a signed PDF, an owner-restricted PDF, a looping outline, extreme page sizes, and a truncated file caused no crash. A PDF that forbids copying was left alone.
+
+Known limits: a copy saved after OCR drops page labels, `UserUnit`, reply threading, and a digital signature's validity. The original file is never changed. Text near 45 degrees is treated as the nearest quarter turn.
+
+One iPhone simulator run lost the text typed into Search immediately after it opened. It did not recur in 27 further attempts, so no change was made.
+
+Still not covered: the private-document set and a physical iPhone or iPad.

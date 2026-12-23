@@ -44,7 +44,7 @@ struct RegionSelectionOverlay: View {
                     }
                     HStack {
                         Text("Drag around text on one page").font(.callout)
-                        Button("Cancel") { model.cancelRegionSelection() }
+                        Button("Cancel") { model.cancelRegionSelection() }.keyboardShortcut(.cancelAction)
                     }.padding(10).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10)).padding(8)
                 }
             }.accessibilityLabel("Draw an area to recognize")

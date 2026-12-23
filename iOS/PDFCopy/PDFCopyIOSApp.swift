@@ -12,7 +12,6 @@ struct PDFCopyIOSApp: App {
 struct MobileContentView: View {
     @StateObject private var model = DocumentModel()
     @State private var importing = false
-    @State private var resumeOnActive = false
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
@@ -41,7 +40,7 @@ struct MobileContentView: View {
                             .disabled(model.currentPage >= model.pageCount - 1).accessibilityLabel("Next page")
                         Spacer()
                         if model.hasSelection {
-                            Text(model.pdfView?.currentSelection?.string ?? "").font(.caption).lineLimit(1)
+                            Text(model.selectionPreview).font(.caption).lineLimit(1)
                                 .accessibilityLabel("Selected text")
                         }
                         Button { model.copySelection() } label: { Label("Copy", systemImage: "doc.on.doc") }
@@ -59,12 +58,13 @@ struct MobileContentView: View {
                 Divider()
                 HStack(spacing: 8) {
                     Image(systemName: "lock.shield").foregroundStyle(.secondary)
-                    Text(model.status).font(.caption).lineLimit(2)
+                    Text(model.statusText).font(.caption).lineLimit(2)
                     Spacer(minLength: 0)
+                    if model.opening { ProgressView().controlSize(.small) }
                     if model.running {
                         ProgressView().controlSize(.small)
                         Button("Pause") { model.toggleProcessing() }.font(.caption)
-                    } else if model.processed < model.pageCount, !model.openingCache, !model.needsPassword, model.document?.allowsCopying == true {
+                    } else if model.canResume {
                         Button("Resume") { model.toggleProcessing() }.font(.caption)
                     }
                 }.padding(10)
@@ -101,14 +101,9 @@ struct MobileContentView: View {
             }
         }
         .onOpenURL { model.open($0) }
+        .onAppear { model.pruneCache() }
         .onChange(of: scenePhase) { _, phase in
-            if phase == .background {
-                resumeOnActive = model.running
-                if model.running { model.toggleProcessing() }
-            } else if phase == .active, resumeOnActive {
-                resumeOnActive = false
-                if !model.running { model.toggleProcessing() }
-            }
+            if phase == .background { model.suspend() } else if phase == .active { model.resume() }
         }
         .alert("PDFCopy", isPresented: Binding(get: { model.error != nil }, set: { if !$0 { model.error = nil } })) {
             Button("OK") { model.error = nil }

@@ -16,7 +16,7 @@ Use SwiftUI for the shell, PDFKit for display and native selection, and Vision a
 2. Display the PDF immediately; existing text remains selectable during OCR.
 3. Process visible-page-first on a background actor, then nearby pages; permit pausing.
 4. Render each page through its crop/rotation transform and recognize text with word positions.
-5. Create an in-memory derivative page retaining original content plus invisible text for missing words. Avoid duplicate text in regions with an existing text layer. Never save over the source.
+5. Create an in-memory derivative page retaining original content, page boxes, and rotation, plus invisible text for missing words. Carry over annotations, form values, links, and bookmarks. Avoid duplicate text in regions with an existing text layer. Never save over the source.
 6. Batch page replacement and defer it during live scrolling or active text selection; preserve the viewport and zoom. Provide a manual full-page OCR rebuild for bad embedded text.
 7. Verify real OCR, native-text retention, mixed pages, crop/rotation, and selection at recognized coordinates. Package a runnable local app.
 
@@ -24,7 +24,7 @@ Use SwiftUI for the shell, PDFKit for display and native selection, and Vision a
 
 The engine choice remains provisional until tested against representative user PDFs. Evaluate ordinary scans, photographs, skew, low contrast, multiple columns, tables, small type, unusual fonts, and required languages. Measure copied-text error rate, time until the visible page is selectable, text/highlight alignment, reading order, and peak memory on long files. Include an offline launch/run check on a clean machine.
 
-The prototype uses Vision language autodetection and its installed supported languages. It cannot promise recognition of every language, handwriting style, equation, or illegible scan. Complex column/table reading order needs explicit validation. The app holds active documents in memory and caches completed, unencrypted derived PDFs in a bounded, clearable device-local cache. Region OCR returns a separate copyable preview. It serializes a fresh display document for each batch to keep PDFKit page ownership and accessibility references valid; larger-document performance still needs measurement. Existing annotations/forms and navigation links also need preservation testing when OCR replaces a page. Add larger-document stress tests, per-page OCR diagnostics, accessibility and keyboard QA, and a signed/notarized release before distribution.
+The prototype uses Vision language autodetection and its installed supported languages. It cannot promise recognition of every language, handwriting style, equation, or illegible scan. Complex column/table reading order needs explicit validation. The app holds active documents in memory and caches completed, unencrypted derived PDFs in a bounded, clearable device-local cache. Region OCR returns a separate copyable preview. It serializes a fresh display document for each batch, away from the main thread, to keep PDFKit page ownership and accessibility references valid; larger-document performance still needs measurement on real files. Add larger-document stress tests, per-page OCR diagnostics, accessibility and keyboard QA, and a signed/notarized release before distribution.
 
 ## Phase 2
 
