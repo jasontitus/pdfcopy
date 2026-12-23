@@ -31,15 +31,10 @@ cliclick -e 30 dd:$x,$y w:400 dm:$((x-20)),$y w:200 dm:700,300 w:200 dm:350,320 
 echo "RESULT drag-over-open-pdf: $(dist/ax)"; shot drag-two
 fi
 if [ "$1" = large ]; then
-echo "== large"; pkill -x PDFCopy; sleep 1; rm -rf "$C"; start=$(date +%s); open -a "$APP" "$D/large.pdf"; max=0; slow=0; first=
-while [ $(( $(date +%s) - start )) -lt 330 ]; do
-  s=$(dist/ax); e=$(( $(date +%s) - start )); r=$(ps -o rss= -p "$(pgrep -x PDFCopy)" | tr -d ' '); [ -z "$r" ] && { echo "DIED at ${e}s"; break; }
-  [ "$r" -gt $max ] && max=$r; ms=${s%%ms*}; [ "$ms" -gt $slow ] && slow=$ms
-  [ -z "$first" ] && [[ "$s" == *"Page 1 ready"* ]] && { first=$e; echo "FIRST page ready ${e}s"; }
-  n=$((n+1)); [ $((n % 15)) -eq 0 ] && echo "t=${e}s rss=$((r/1024))MB $s"
-  [[ "$s" == *"Ready ·"* ]] && { echo "ALL ready ${e}s"; break; }; sleep 0.7
-done
-echo "RESULT large: max rss $((max/1024))MB, slowest UI answer ${slow}ms"; sleep 4; ls -l "$C"; shot large
-pkill -x PDFCopy; sleep 1; start=$(date +%s); open -a "$APP" "$D/large.pdf"; for i in $(seq 40); do s=$(dist/ax); [[ "$s" == *"Ready ·"* ]] && break; sleep 0.5; done; echo "RESULT reopen from saved text: $(( $(date +%s) - start ))s $s"
+echo "== large"; pkill -x PDFCopy; sleep 1; rm -rf "$C"; start=$(date +%s); open -a "$APP" "$D/large.pdf"
+until ls "$C"/*.pdf >/dev/null 2>&1 || [ $(( $(date +%s) - start )) -gt 150 ]; do sleep 0.5; done
+sleep 1; s=$(dist/ax); echo "RESULT first save at $(( $(date +%s) - start ))s: $s"; ls -l "$C"; head -c 160 "$C"/*.pdf | head -1
+osascript -e 'tell application "PDFCopy" to quit'; sleep 2
+open -a "$APP" "$D/large.pdf"; for i in 1 2 3 4 5 6; do sleep 1; echo "RESULT reopened +${i}s: $(dist/ax)"; done; shot reopened
 fi
 ls "$HOME/Library/Logs/DiagnosticReports" | grep -i pdfcopy && echo "CRASH REPORTS FOUND" || echo "no crash reports"

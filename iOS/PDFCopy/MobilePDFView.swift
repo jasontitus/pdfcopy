@@ -67,21 +67,29 @@ struct MobilePDFView: UIViewRepresentable {
             MainActor.assumeIsolated { model.openLink(url) }
         }
         @objc private func selectWord(_ gesture: UITapGestureRecognizer) {
-            guard let view = pdf, !model.selectingRegion, view.document?.allowsCopying == true else { return }
-            let location = gesture.location(in: view)
-            guard let page = view.page(for: location, nearest: false) else { return }
-            let point = view.convert(location, to: page)
-            // Only links use the tap. Text under a highlight or in a form field can be selected.
-            if page.annotations.contains(where: { $0.type == "Link" && $0.bounds.contains(point) }) { return }
-            guard let selection = PreciseTextSelection.word(on: page, at: point, tolerance: 5 / max(view.scaleFactor, 0.1)) else { return }
+            guard let view = pdf else { return }
+            selectWord(at: gesture.location(in: view), in: view)
+        }
+        /// Selects the word at a point. A tap elsewhere clears the selection, which also lets
+        /// newly recognized text appear.
+        func selectWord(at location: CGPoint, in view: PDFView) {
+            guard !model.selectingRegion, view.document?.allowsCopying == true else { return }
+            var selection: PDFSelection?
+            if let page = view.page(for: location, nearest: false) {
+                let point = view.convert(location, to: page)
+                // Only links use the tap. Text under a highlight or in a form field can be selected.
+                if page.annotations.contains(where: { $0.type == "Link" && $0.bounds.contains(point) }) { return }
+                selection = PreciseTextSelection.word(on: page, at: point, tolerance: 5 / max(view.scaleFactor, 0.1))
+            }
+            let document = view.document
             // Let PDFKit finish its single-tap handling before setting the exact range.
             Task { @MainActor [weak self, weak view] in
                 await Task.yield()
-                guard let self, let view, view.document === page.document else { return }
-                let probe = ProcessInfo.processInfo.environment["PROBE"] ?? ""
-                if probe == "first" { print("PROBE became", view.becomeFirstResponder()) }
-                view.setCurrentSelection(selection, animate: probe == "animate")
-                if probe == "highlight" { let mark = selection.copy() as! PDFSelection; mark.color = .systemBlue.withAlphaComponent(0.3); view.highlightedSelections = [mark] }
+                guard let self, let view, view.document === document else { return }
+                if let selection {
+                    view.setCurrentSelection(selection, animate: false)
+                    self.model.search.highlightTappedWord(selection)
+                } else { view.clearSelection() }
                 self.model.selectionChanged()
             }
         }

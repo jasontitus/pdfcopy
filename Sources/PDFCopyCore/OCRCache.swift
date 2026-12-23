@@ -11,10 +11,34 @@ public actor OCRCache {
     public enum Entry: Sendable, Equatable {
         /// The PDF with recognized text added.
         case recognized(Data)
+        /// Recognized text for the listed pages only; the others still need a pass.
+        case partial(Data, pages: Set<Int>)
         /// Recognition added nothing. No copy of the PDF is kept.
         case unchanged
+
+        var encoded: Data {
+            switch self {
+            case .recognized(let data): return data
+            case .partial(let data, let pages):
+                let list = pages.sorted().map(String.init).joined(separator: ",")
+                return OCRCache.partialMarker + Data((list + "\n").utf8) + data
+            case .unchanged: return OCRCache.unchangedMarker
+            }
+        }
+        /// Nil if an unfinished copy does not say which pages it covers.
+        init?(encoded: Data) {
+            if encoded == OCRCache.unchangedMarker { self = .unchanged; return }
+            guard encoded.starts(with: OCRCache.partialMarker) else { self = .recognized(encoded); return }
+            let rest = encoded.dropFirst(OCRCache.partialMarker.count)
+            guard let end = rest.firstIndex(of: UInt8(ascii: "\n")) else { return nil }
+            let list = String(decoding: rest[..<end], as: UTF8.self).split(separator: ",")
+            let pages = list.compactMap { Int($0) }
+            guard !pages.isEmpty, pages.count == list.count else { return nil }
+            self = .partial(Data(rest[rest.index(after: end)...]), pages: Set(pages))
+        }
     }
     private static let unchangedMarker = Data("PDFCopy: nothing to add".utf8)
+    private static let partialMarker = Data("PDFCopy: unfinished, pages ".utf8)
     private static let folderPrefix = "Recognized-"
     public static let shared = OCRCache(directory: FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
         .appendingPathComponent("PDFCopy/Recognized-v4", isDirectory: true))
@@ -39,14 +63,10 @@ public actor OCRCache {
             return Lookup(key: key, epoch: epoch, entry: nil)
         }
         try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: url.path)
-        return Lookup(key: key, epoch: epoch, entry: data == Self.unchangedMarker ? .unchanged : .recognized(data))
+        return Lookup(key: key, epoch: epoch, entry: Entry(encoded: data))
     }
     public func store(_ entry: Entry, for lookup: Lookup) throws {
-        let data: Data
-        switch entry {
-        case .recognized(let recognized): data = recognized
-        case .unchanged: data = Self.unchangedMarker
-        }
+        let data = entry.encoded
         guard lookup.epoch == epoch, data.count <= maxBytes else { return }
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
                                                attributes: [.posixPermissions: 0o700])

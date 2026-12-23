@@ -3,6 +3,7 @@ import PDFKit
 import PDFCopyCore
 
 /// Search highlights are independent of the copy selection, so OCR can keep progressing.
+/// This model owns all of the view's highlights, including the one for a tapped word.
 @MainActor
 final class PDFSearchModel: ObservableObject {
     @Published var focusRequest = UUID()
@@ -24,6 +25,8 @@ final class PDFSearchModel: ObservableObject {
     private var needsNavigation = false
     /// False while the current match was found by a later search that left the page where it was.
     private var showedCurrent = false
+    /// iOS does not draw a selection made in code, so a tapped word needs its own highlight.
+    private(set) var tappedWord: PDFSelection?
     private let matchLimit: Int
 
     init(matchLimit: Int = 2000) { self.matchLimit = matchLimit }
@@ -45,7 +48,7 @@ final class PDFSearchModel: ObservableObject {
         task?.cancel(); revision = UUID()
         query = ""
         clearMatches(); searching = false; anchor = nil; needsNavigation = false
-        view?.highlightedSelections = nil
+        tappedWord = nil; showHighlights()
         document = nil
     }
 
@@ -68,7 +71,7 @@ final class PDFSearchModel: ObservableObject {
         let token = UUID(); revision = token
         if navigate { needsNavigation = true; anchor = nil; showedCurrent = false }
         clearMatches()
-        view?.highlightedSelections = nil
+        showHighlights()
         let needle = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !needle.isEmpty, let document, !document.isLocked else { searching = false; return }
         let limit = matchLimit
@@ -121,7 +124,31 @@ final class PDFSearchModel: ObservableObject {
             match.color = (index == currentIndex ? UIColor.systemOrange : .systemYellow).withAlphaComponent(0.45)
             #endif
         }
-        view?.highlightedSelections = matches
+        showHighlights()
+    }
+
+    private func showHighlights() {
+        let all = matches + [tappedWord].compactMap { $0 }
+        view?.highlightedSelections = all.isEmpty ? nil : all
+    }
+
+    func highlightTappedWord(_ selection: PDFSelection) {
+        tappedWord = selection.copy() as? PDFSelection
+        #if os(macOS)
+        tappedWord?.color = .selectedTextBackgroundColor
+        #else
+        tappedWord?.color = .tintColor.withAlphaComponent(0.3)
+        #endif
+        showHighlights()
+    }
+
+    /// Removes the tapped word's highlight once something else, or nothing, is selected.
+    func selectionChanged(to selection: PDFSelection?) {
+        guard let tappedWord else { return }
+        if let selection, let page = tappedWord.pages.first, selection.pages == [page],
+           selection.string == tappedWord.string, selection.bounds(for: page) == tappedWord.bounds(for: page) { return }
+        self.tappedWord = nil
+        showHighlights()
     }
 }
 

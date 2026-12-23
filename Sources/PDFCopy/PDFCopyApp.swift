@@ -162,6 +162,8 @@ struct NativePDFView: NSViewRepresentable {
         view.displayDirection = .vertical
         view.displaysPageBreaks = true
         view.backgroundColor = .windowBackgroundColor
+        // PDFView claims dropped files only to refuse them. Leave them to the window's drop handler.
+        view.unregisterDraggedTypes()
         view.document = model.document
         view.layoutDocumentView()
         model.attach(view)

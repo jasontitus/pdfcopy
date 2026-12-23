@@ -21,6 +21,13 @@ final class DocumentLifecycleTests: XCTestCase {
         }
     }
     private var files: [URL] = []
+    private let suite = "PDFCopyLifecycle"
+    private var defaults: UserDefaults { UserDefaults(suiteName: suite)! }
+    private func cache() -> OCRCache {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("lifecycle-cache-\(UUID())")
+        files.append(folder)
+        return OCRCache(directory: folder)
+    }
     override func tearDown() { files.forEach { try? FileManager.default.removeItem(at: $0) }; files = [] }
 
     private func file(pages: Int, password: String? = nil, configure: (PDFDocument) -> Void = { _ in }) throws -> URL {
@@ -46,8 +53,8 @@ final class DocumentLifecycleTests: XCTestCase {
         while !condition(), Date() < deadline { try await Task.sleep(nanoseconds: 20_000_000) }
         XCTAssertTrue(condition(), message)
     }
-    @MainActor private func open(_ url: URL, engine: ScriptedRecognizer) async -> (DocumentModel, PDFView) {
-        let model = DocumentModel(cache: nil, engine: engine)
+    @MainActor private func open(_ url: URL, engine: ScriptedRecognizer, cache: OCRCache? = nil) async -> (DocumentModel, PDFView) {
+        let model = DocumentModel(cache: cache, defaults: defaults, engine: engine)
         let view = PDFView(frame: CGRect(x: 0, y: 0, width: 400, height: 500))
         view.displayMode = .singlePageContinuous
         model.attach(view)
@@ -76,6 +83,68 @@ final class DocumentLifecycleTests: XCTestCase {
             XCTAssertEqual(text.components(separatedBy: "Embedded words").count, 2, "page \(index): \(text)")
         }
         XCTAssertTrue(model.status.hasPrefix("Ready"), model.status)
+    }
+
+    @MainActor private func assertAllRecognizedOnce(_ view: PDFView, pages: Int, line: UInt = #line) {
+        for index in 0..<pages {
+            let text = view.document?.page(at: index)?.string ?? ""
+            XCTAssertEqual(text.components(separatedBy: "Recognized").count, 2, "page \(index): \(text)", line: line)
+        }
+    }
+
+    @MainActor func testQuittingPartwayKeepsThePagesAlreadyRecognized() async throws {
+        let url = try file(pages: 70), cache = cache(), data = try Data(contentsOf: url)
+        let slow = ScriptedRecognizer(delay: 0.05)
+        var (model, view) = await open(url, engine: slow, cache: cache)
+        var saved: Set<Int> = []
+        let deadline = Date().addingTimeInterval(20)
+        while saved.isEmpty, Date() < deadline {
+            if case .partial(_, let pages) = await cache.lookup(source: data).entry { saved = pages }
+            try await Task.sleep(nanoseconds: 30_000_000)
+        }
+        XCTAssertGreaterThanOrEqual(saved.count, 25)
+        XCTAssertLessThan(saved.count, 70)
+        XCTAssertTrue(model.running, "Progress is saved without waiting for the end")
+        withExtendedLifetime(view) {}
+        // Opening something else stops this pass just as quitting does.
+        await model.load(try file(pages: 1))
+        guard case .partial(_, let kept) = await cache.lookup(source: data).entry else { return XCTFail("Progress lost") }
+        let engine = ScriptedRecognizer()
+        (model, view) = await open(url, engine: engine, cache: cache)
+        try await wait("The remaining pages finish") { model.readyPages.count == 70 }
+        XCTAssertEqual(engine.count, 70 - kept.count, "Saved pages must not be recognized again")
+        assertAllRecognizedOnce(view, pages: 70)
+        try await waitForCompleteCopy(of: data, in: cache)
+    }
+
+    @MainActor func testOneFailingPageDoesNotDiscardTheOthers() async throws {
+        let url = try file(pages: 4), cache = cache(), data = try Data(contentsOf: url)
+        let (model, first) = await open(url, engine: ScriptedRecognizer(failures: [3]), cache: cache)
+        try await wait("The other pages become ready") { model.readyPages.count == 3 && !model.running }
+        withExtendedLifetime(first) {}
+        var entry: OCRCache.Entry?
+        let deadline = Date().addingTimeInterval(3)
+        while entry == nil, Date() < deadline {
+            entry = await cache.lookup(source: data).entry
+            try await Task.sleep(nanoseconds: 20_000_000)
+        }
+        guard case .partial(_, let pages) = entry else { return XCTFail("Expected an unfinished copy") }
+        XCTAssertEqual(pages.count, 3)
+        let engine = ScriptedRecognizer()
+        let (reopened, view) = await open(url, engine: engine, cache: cache)
+        try await wait("The failed page is tried again") { reopened.readyPages.count == 4 }
+        XCTAssertEqual(engine.count, 1)
+        assertAllRecognizedOnce(view, pages: 4)
+        try await waitForCompleteCopy(of: data, in: cache)
+    }
+
+    @MainActor private func waitForCompleteCopy(of data: Data, in cache: OCRCache) async throws {
+        let deadline = Date().addingTimeInterval(5)
+        while Date() < deadline {
+            if case .recognized = await cache.lookup(source: data).entry { return }
+            try await Task.sleep(nanoseconds: 20_000_000)
+        }
+        XCTFail("The finished copy replaces the unfinished one")
     }
 
     @MainActor func testPausedRetryCanBeResumed() async throws {

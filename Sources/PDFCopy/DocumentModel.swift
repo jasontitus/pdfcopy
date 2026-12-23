@@ -87,6 +87,10 @@ final class DocumentModel: ObservableObject {
     private var lastViewportActivity = -Double.infinity
     private var applyingPages = false
     private let updateBatchSize = 8
+    /// Bounds both the work lost when the app quits and the wait for text further on.
+    private let maximumBatchSize = 50
+    private let pagesBetweenSaves = 25
+    private var savedPageCount = 0
     private let idleDelay: TimeInterval = 0.5
 
     init(cache: OCRCache? = .shared, defaults: UserDefaults = .standard,
@@ -166,7 +170,7 @@ final class DocumentModel: ObservableObject {
     private func show(_ loaded: DocumentLoader.Loaded, name: String) {
         job?.cancel(); cacheOpening?.cancel(); cacheWriting?.cancel(); regionJob?.cancel(); displayUpdate?.cancel(); composition?.cancel()
         generation = UUID(); documentID = UUID(); regionGeneration = UUID()
-        cacheLookup = nil; openingCache = false; cacheAllowed = false; hasUnsavedOCR = false
+        cacheLookup = nil; openingCache = false; cacheAllowed = false; hasUnsavedOCR = false; savedPageCount = 0
         selectingRegion = false; showsRegionResult = false; recognizingRegion = false; regionText = ""
         liveScrolling = false; lastViewportActivity = -Double.infinity
         worker = nil; composer = nil; prepared = nil; displayedData = nil
@@ -225,17 +229,25 @@ final class DocumentModel: ObservableObject {
             pending = []; completed = everyPage; processed = pageCount; readyPages = everyPage
             updateIdleStatus()
         case .recognized(let data):
-            guard let saved = PDFDocument(data: data), !saved.isLocked, saved.pageCount == pageCount else {
-                runQueue(); return
-            }
-            composer = DocumentComposer(base: data)
-            prepared = PreparedUpdate(document: saved, data: data, pages: everyPage)
-            pending = []; completed = everyPage; processed = pageCount; waitingPages = everyPage
-            status = "Saved OCR loaded · applying when the page is idle"
-            scheduleDisplayUpdate()
+            useSaved(data, pages: everyPage)
+        case .partial(let data, let pages):
+            useSaved(data, pages: pages.intersection(everyPage))
         case nil:
             runQueue()
         }
+    }
+
+    private func useSaved(_ data: Data, pages: Set<Int>) {
+        guard let saved = PDFDocument(data: data), !saved.isLocked, saved.pageCount == pageCount else {
+            runQueue(); return
+        }
+        composer = DocumentComposer(base: data)
+        prepared = PreparedUpdate(document: saved, data: data, pages: pages)
+        pending.subtract(pages); completed = pages; processed = pages.count; waitingPages = pages
+        savedPageCount = pages.count
+        status = "Saved OCR loaded · applying when the page is idle"
+        scheduleDisplayUpdate()
+        if !pending.isEmpty { runQueue() }
     }
 
     func retryPage() {
@@ -255,6 +267,7 @@ final class DocumentModel: ObservableObject {
             job?.cancel(); generation = UUID(); running = false
             updateIdleStatus()
             composeIfNeeded()
+            saveOCR()
         } else if !pending.isEmpty { runQueue() }
     }
 
@@ -270,7 +283,7 @@ final class DocumentModel: ObservableObject {
         suspended = false
         if resumesWhenActive, !running, !pending.isEmpty, !openingCache { runQueue() }
         // iOS refuses to write protected files while the device is locked.
-        saveCompletedOCR()
+        saveOCR()
     }
 
     private func runQueue() {
@@ -310,7 +323,7 @@ final class DocumentModel: ObservableObject {
             self.running = false
             self.updateIdleStatus()
             self.composeIfNeeded()
-            self.saveCompletedOCR()
+            self.saveOCR()
         }
     }
 
@@ -324,6 +337,7 @@ final class DocumentModel: ObservableObject {
     }
 
     func selectionChanged() {
+        search.selectionChanged(to: pdfView?.currentSelection)
         let text = pdfView?.currentSelection?.string ?? ""
         hasSelection = !text.isEmpty
         selectionPreview = String(text.prefix(80))
@@ -340,10 +354,10 @@ final class DocumentModel: ObservableObject {
         if !liveScrolling { scheduleDisplayUpdate() }
     }
 
-    /// Each update rewrites the whole PDF, so long documents use increasingly large batches.
+    /// Each update rewrites the whole PDF, so long documents use increasingly large batches, up to a limit.
     /// Pages on screen do not wait for a batch to fill.
     private var shouldCompose: Bool {
-        if !running || composesNow || replacements.count >= max(updateBatchSize, composedCount) { return true }
+        if !running || composesNow || replacements.count >= min(maximumBatchSize, max(updateBatchSize, composedCount)) { return true }
         guard pageCount > updateBatchSize, let document else { return false }
         return replacements[currentPage] != nil
             || pdfView?.visiblePages.contains { replacements[document.index(for: $0)] != nil } == true
@@ -432,7 +446,7 @@ final class DocumentModel: ObservableObject {
         updateWaitingPages()
         readyPages.formUnion(update.pages.subtracting(waitingPages).subtracting(pending))
         updateIdleStatus()
-        saveCompletedOCR()
+        saveOCR()
     }
 
     func visiblePagesChanged() {
@@ -447,18 +461,30 @@ final class DocumentModel: ObservableObject {
 
     func applyImprovedText() {
         pdfView?.clearSelection()
+        search.selectionChanged(to: nil)
         hasSelection = false; selectionPreview = ""
         composesNow = true
         composeIfNeeded()
         scheduleDisplayUpdate()
     }
 
-    private func saveCompletedOCR() {
-        guard hasUnsavedOCR, cacheAllowed, remembersOCR, !running, pending.isEmpty, failedPages.isEmpty,
-              waitingPages.isEmpty, pageCount > 0, let cache, let lookup = cacheLookup else { return }
-        hasUnsavedOCR = false
+    /// Saves the pages on screen that are done, so that quitting early or one page that
+    /// always fails does not cost the rest. The original PDF is never written.
+    private func saveOCR() {
+        guard hasUnsavedOCR, cacheAllowed, remembersOCR, pageCount > 0,
+              let cache, let lookup = cacheLookup else { return }
+        // Each save writes the whole PDF, so space them out while recognition runs.
+        if running { guard readyPages.count - savedPageCount >= pagesBetweenSaves else { return } }
+        else { guard waitingPages.isEmpty else { return } }
+        let entry: OCRCache.Entry
+        if readyPages.count == pageCount, !running, pending.isEmpty, failedPages.isEmpty {
+            entry = displayedData.map(OCRCache.Entry.recognized) ?? .unchanged
+        } else {
+            guard let displayedData, !readyPages.isEmpty else { return }
+            entry = .partial(displayedData, pages: readyPages)
+        }
+        hasUnsavedOCR = false; savedPageCount = readyPages.count
         let token = documentID
-        let entry = displayedData.map(OCRCache.Entry.recognized) ?? .unchanged
         cacheWriting?.cancel()
         cacheWriting = Task { [weak self] in
             guard !Task.isCancelled else { return }

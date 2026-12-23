@@ -53,6 +53,20 @@ final class MobileDocumentTests: XCTestCase {
         model.copySelection()
         XCTAssertTrue(model.hasSelection)
         XCTAssertEqual(UIPasteboard.general.string?.lowercased(), "scanned")
+
+        // A tapped word is highlighted next to the search results; a tap elsewhere clears it.
+        view.scaleFactor = 0.5; view.layoutDocumentView()
+        let page = try XCTUnwrap(view.document?.page(at: 0))
+        view.go(to: page); view.layoutIfNeeded()
+        let box = selection.bounds(for: page)
+        coordinator.selectWord(at: view.convert(CGPoint(x: box.midX, y: box.midY), from: page), in: view)
+        try await Task.sleep(nanoseconds: 100_000_000)
+        XCTAssertEqual(model.selectionPreview.lowercased(), "scanned")
+        XCTAssertEqual(view.highlightedSelections?.count, 4)
+        coordinator.selectWord(at: view.convert(CGPoint(x: box.midX, y: box.midY - 200), from: page), in: view)
+        try await Task.sleep(nanoseconds: 100_000_000)
+        XCTAssertFalse(model.hasSelection)
+        XCTAssertEqual(view.highlightedSelections?.count, 3)
         coordinator.stop()
     }
 

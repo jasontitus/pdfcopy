@@ -37,6 +37,24 @@ final class OCRCacheTests: XCTestCase {
         try await cache.store(.recognized(Data(repeating: 0, count: 20)), for: b)
         let oversize = await cache.lookup(source: Data("b".utf8)); XCTAssertNil(oversize.entry)
     }
+    func testUnfinishedCopyRemembersItsPages() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let cache = OCRCache(directory: folder), source = Data("source".utf8)
+        let output = Data("%PDF-1.4\nline, 1,2\n%%EOF".utf8)
+        let lookup = await cache.lookup(source: source)
+        try await cache.store(.partial(output, pages: [12, 0, 3]), for: lookup)
+        let unfinished = await cache.lookup(source: source)
+        XCTAssertEqual(unfinished.entry, .partial(output, pages: [0, 3, 12]))
+        try await cache.store(.recognized(output), for: lookup)
+        let finished = await cache.lookup(source: source)
+        XCTAssertEqual(finished.entry, .recognized(output))
+        for damaged in ["PDFCopy: unfinished, pages 1,2", "PDFCopy: unfinished, pages \n%PDF", "PDFCopy: unfinished, pages 1,x\n%PDF"] {
+            try Data(damaged.utf8).write(to: folder.appendingPathComponent(lookup.key).appendingPathExtension("pdf"))
+            let entry = await cache.lookup(source: source).entry
+            XCTAssertNil(entry, damaged)
+        }
+    }
     func testUnchangedDocumentIsRememberedWithoutACopy() async throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: folder) }
