@@ -31,11 +31,16 @@ cliclick -e 30 dd:$x,$y w:400 dm:$((x-20)),$y w:200 dm:700,300 w:200 dm:350,320 
 echo "RESULT drag-over-open-pdf: $(dist/ax)"; shot drag-two
 fi
 if [ "$1" = large ]; then
-echo "== large"; pkill -x PDFCopy; sleep 1; rm -rf "$C"; start=$(date +%s); open -a "$APP" "$D/large.pdf"
-for i in $(seq 90); do s=$(dist/ax); [[ "$s" == *"page 12 of"* ]] && break; sleep 0.4; done
-echo "RESULT before quit: $s"; ls "$C" 2>&1 | head -2; q=$(date +%s); osascript -e 'tell application "PDFCopy" to quit'
+for how in script key window; do
+pkill -x PDFCopy; sleep 1; rm -rf "$C"; open -a "$APP" "$D/large.pdf"
+for i in $(seq 90); do s=$(dist/ax); [[ "$s" == *"page 6 of"* ]] && break; sleep 0.3; done; q=$(date +%s)
+case $how in
+script) osascript -e 'tell application "PDFCopy" to quit';;
+key) osascript -e 'tell application "PDFCopy" to activate' -e 'delay 0.5' -e 'tell application "System Events" to keystroke "q" using command down';;
+window) osascript -e 'tell application "System Events" to tell process "PDFCopy" to click (first button of window 1 whose subrole is "AXCloseButton")' >/dev/null;;
+esac
 while pgrep -x PDFCopy >/dev/null && [ $(( $(date +%s) - q )) -lt 20 ]; do sleep 0.2; done
-echo "RESULT quit took $(( $(date +%s) - q ))s; saved: $(head -c 120 "$C"/*.pdf | head -1)"
-open -a "$APP" "$D/large.pdf"; for i in 1 2 3 4 5 6; do sleep 1; echo "RESULT reopened +${i}s: $(dist/ax)"; done; shot reopened
+echo "RESULT quit by $how took $(( $(date +%s) - q ))s, running=$(pgrep -x PDFCopy | wc -l | tr -d ' '); saved: $(head -c 120 "$C"/*.pdf | head -1)"
+done
 fi
 ls "$HOME/Library/Logs/DiagnosticReports" | grep -i pdfcopy && echo "CRASH REPORTS FOUND" || echo "no crash reports"

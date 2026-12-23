@@ -515,6 +515,8 @@ final class DocumentModel: ObservableObject {
     /// Stops recognition and stores every page finished so far, for use when the app quits.
     func finishSaving() async {
         if running { toggleProcessing() }
+        // Composing the last pages may outlast the time allowed for quitting.
+        saveOCR(now: true)
         while !composing.isEmpty, let composition { await composition.value }
         saveOCR(now: true)
         await cacheWriting?.value

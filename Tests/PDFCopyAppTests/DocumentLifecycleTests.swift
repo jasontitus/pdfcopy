@@ -124,7 +124,7 @@ final class DocumentLifecycleTests: XCTestCase {
         let cache = cache()
         for quits in [true, false] {
             let url = try file(pages: quits ? 10 : 12), data = try Data(contentsOf: url)
-            let (model, view) = await open(url, engine: ScriptedRecognizer(delay: 0.1), cache: cache)
+            let (model, view) = await open(url, engine: ScriptedRecognizer(delay: 0.3), cache: cache)
             try await wait("Some pages are shown") { model.readyPages.count >= 1 && model.processed >= 3 }
             let processed = model.processed
             XCTAssertTrue(model.running)
