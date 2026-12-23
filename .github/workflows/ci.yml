@@ -31,5 +31,5 @@ jobs:
           persist-credentials: false
       - run: |
           (python3 -m venv v; v/bin/pip -q install reportlab pikepdf pillow pyhanko; v/bin/python ci-explore/gen.py fx 200) &
-          swift build -c release --product PDFCopy 2>&1 | tail -1; wait
+          bash scripts/build-app.sh >/dev/null; wait
           bash ci-explore/mem.sh ${{ matrix.mode }}
