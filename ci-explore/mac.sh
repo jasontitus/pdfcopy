@@ -32,9 +32,10 @@ echo "RESULT drag-over-open-pdf: $(dist/ax)"; shot drag-two
 fi
 if [ "$1" = large ]; then
 echo "== large"; pkill -x PDFCopy; sleep 1; rm -rf "$C"; start=$(date +%s); open -a "$APP" "$D/large.pdf"
-until ls "$C"/*.pdf >/dev/null 2>&1 || [ $(( $(date +%s) - start )) -gt 150 ]; do sleep 0.5; done
-sleep 1; s=$(dist/ax); echo "RESULT first save at $(( $(date +%s) - start ))s: $s"; ls -l "$C"; head -c 160 "$C"/*.pdf | head -1
-osascript -e 'tell application "PDFCopy" to quit'; sleep 2
+for i in $(seq 90); do s=$(dist/ax); [[ "$s" == *"page 12 of"* ]] && break; sleep 0.4; done
+echo "RESULT before quit: $s"; ls "$C" 2>&1 | head -2; q=$(date +%s); osascript -e 'tell application "PDFCopy" to quit'
+while pgrep -x PDFCopy >/dev/null && [ $(( $(date +%s) - q )) -lt 20 ]; do sleep 0.2; done
+echo "RESULT quit took $(( $(date +%s) - q ))s; saved: $(head -c 120 "$C"/*.pdf | head -1)"
 open -a "$APP" "$D/large.pdf"; for i in 1 2 3 4 5 6; do sleep 1; echo "RESULT reopened +${i}s: $(dist/ax)"; done; shot reopened
 fi
 ls "$HOME/Library/Logs/DiagnosticReports" | grep -i pdfcopy && echo "CRASH REPORTS FOUND" || echo "no crash reports"

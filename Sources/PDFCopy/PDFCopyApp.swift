@@ -45,6 +45,7 @@ struct PDFCopyApp: App {
         didSet { openQueuedFile() }
     }
     private var queuedURL: URL?
+    private var quitting = false
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.regular)
         NSApp.activate(ignoringOtherApps: true)
@@ -62,6 +63,18 @@ struct PDFCopyApp: App {
     func application(_ application: NSApplication, open urls: [URL]) {
         guard let url = urls.first else { return }
         if let model { model.open(url) } else { queuedURL = url }
+    }
+    /// Keeps recognized pages when quitting partway through, without holding up the quit for long.
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard let model, model.document != nil else { return .terminateNow }
+        Task { await model.finishSaving(); finishQuitting() }
+        Task { try? await Task.sleep(nanoseconds: 5_000_000_000); finishQuitting() }
+        return .terminateLater
+    }
+    private func finishQuitting() {
+        guard !quitting else { return }
+        quitting = true
+        NSApp.reply(toApplicationShouldTerminate: true)
     }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
 }

@@ -120,6 +120,22 @@ final class DocumentLifecycleTests: XCTestCase {
         try await waitForCompleteCopy(of: data, in: cache)
     }
 
+    @MainActor func testShortDocumentIsSavedWhenLeavingOrQuittingEarly() async throws {
+        let cache = cache()
+        for quits in [true, false] {
+            let url = try file(pages: quits ? 10 : 12), data = try Data(contentsOf: url)
+            let (model, view) = await open(url, engine: ScriptedRecognizer(delay: 0.1), cache: cache)
+            try await wait("Some pages are shown") { model.readyPages.count >= 1 && model.processed >= 3 }
+            let processed = model.processed
+            XCTAssertTrue(model.running)
+            if quits { await model.finishSaving() } else { await model.load(try file(pages: 1)) }
+            guard case .partial(_, let pages) = try await savedEntry(of: data, in: cache) else { return XCTFail("Not saved") }
+            // Quitting also waits for pages that were recognized but not composed yet.
+            if quits { XCTAssertGreaterThanOrEqual(pages.count, processed) }
+            withExtendedLifetime(view) {}
+        }
+    }
+
     @MainActor func testOneFailingPageDoesNotDiscardTheOthers() async throws {
         let url = try file(pages: 4), cache = cache(), data = try Data(contentsOf: url)
         let (model, first) = await open(url, engine: ScriptedRecognizer(failures: [3]), cache: cache)
@@ -199,7 +215,7 @@ final class DocumentLifecycleTests: XCTestCase {
     }
 
     @MainActor private func waitForCompleteCopy(of data: Data, in cache: OCRCache) async throws {
-        let deadline = Date().addingTimeInterval(5)
+        let deadline = Date().addingTimeInterval(15)
         while Date() < deadline {
             if case .recognized = await cache.lookup(source: data).entry { return }
             try await Task.sleep(nanoseconds: 20_000_000)

@@ -90,7 +90,7 @@ final class DocumentModel: ObservableObject {
     private var lastViewportActivity = -Double.infinity
     private var applyingPages = false
     private let updateBatchSize = 8
-    /// Bounds both the work lost when the app quits and the wait for text further on.
+    /// Bounds the wait for text further on, and the work lost if the app is killed.
     private let maximumBatchSize = 50
     private var savedPageCount = 0
     private let idleDelay: TimeInterval = 0.5
@@ -170,7 +170,8 @@ final class DocumentModel: ObservableObject {
     }
 
     private func show(_ loaded: DocumentLoader.Loaded, name: String) {
-        job?.cancel(); cacheOpening?.cancel(); cacheWriting?.cancel(); regionJob?.cancel(); displayUpdate?.cancel(); composition?.cancel()
+        saveOCR(now: true)
+        job?.cancel(); cacheOpening?.cancel(); regionJob?.cancel(); displayUpdate?.cancel(); composition?.cancel()
         generation = UUID(); documentID = UUID(); regionGeneration = UUID()
         cacheLookup = nil; openingCache = false; cacheAllowed = false; hasUnsavedOCR = false; savedPageCount = 0
         selectingRegion = false; showsRegionResult = false; recognizingRegion = false; regionText = ""
@@ -316,7 +317,9 @@ final class DocumentModel: ObservableObject {
                         self.waitingPages.insert(index); self.readyPages.remove(index)
                     } else {
                         if !self.waitingPages.contains(index) { self.readyPages.insert(index) }
-                        if self.donePages.insert(index).inserted { self.hasUnsavedOCR = true }
+                        // An earlier result that is not composed yet counts only once it is.
+                        if self.replacements[index] == nil, !self.composing.contains(index),
+                           self.donePages.insert(index).inserted { self.hasUnsavedOCR = true }
                     }
                     self.failedPages.remove(index); self.failedRebuilds.remove(index)
                 } catch {
@@ -484,13 +487,13 @@ final class DocumentModel: ObservableObject {
 
     /// Saves what is done, on screen or not, so that quitting early or one page that always
     /// fails does not cost the rest. The original PDF is never written.
-    private func saveOCR() {
+    private func saveOCR(now: Bool = false) {
         guard hasUnsavedOCR, cacheAllowed, remembersOCR, !donePages.isEmpty,
               let cache, let lookup = cacheLookup else { return }
         // Each save writes the whole PDF: at most about ten per pass, or 25 pages apart.
-        if running { guard donePages.count - savedPageCount >= max(25, pageCount / 10) else { return } }
+        if !now, running { guard donePages.count - savedPageCount >= max(25, pageCount / 10) else { return } }
         // Otherwise wait for the last pages, which save again once composed.
-        else { guard composing.isEmpty, replacements.isEmpty else { return } }
+        if !now, !running { guard composing.isEmpty, replacements.isEmpty else { return } }
         let entry: OCRCache.Entry = donePages.count < pageCount ? .partial(composedData, pages: donePages)
             : composedData.map(OCRCache.Entry.recognized) ?? .unchanged
         hasUnsavedOCR = false; savedPageCount = donePages.count
@@ -508,6 +511,13 @@ final class DocumentModel: ObservableObject {
                 if self.documentID == token { self.hasUnsavedOCR = true }
             }
         }
+    }
+    /// Stops recognition and stores every page finished so far, for use when the app quits.
+    func finishSaving() async {
+        if running { toggleProcessing() }
+        while !composing.isEmpty, let composition { await composition.value }
+        saveOCR(now: true)
+        await cacheWriting?.value
     }
     /// Enforces the saved-text limits even if no PDF is opened.
     func pruneCache() {
