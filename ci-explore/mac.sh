@@ -4,6 +4,7 @@ C="$HOME/Library/Containers/local.pdfcopy.app/Data/Library/Caches/PDFCopy/Recogn
 swiftc -O ci-explore/ax.swift -o dist/ax
 shot() { screencapture -x s.png; sips -Z 1100 -s format jpeg -s formatOptions 55 s.png --out s.jpg >/dev/null; echo "FILE $1.jpg $(base64 -i s.jpg | tr -d '\n')"; }
 osascript -e 'tell application "Finder" to get name of startup disk' >/dev/null 2>&1
+if [ "$1" = files ]; then
 for f in thirdparty signed owneronly nocopy loop shapes truncated; do
   pkill -x PDFCopy; sleep 1; rm -rf "$C"
   open -a "$APP" "$D/$f.pdf"
@@ -11,6 +12,10 @@ for f in thirdparty signed owneronly nocopy loop shapes truncated; do
   echo "RESULT $f after ${i}s: $s"; sleep 1; shot "$f"
   for p in "$C"/*.pdf; do [ -f "$p" ] && echo "FILE $f-out.pdf $(base64 -i "$p" | tr -d '\n')"; done
 done
+echo "== doubleclick"; echo -n none | pbcopy; pkill -x PDFCopy; sleep 1; open -a "$APP" "$PWD/dist/Sample.pdf"; sleep 8
+osascript -e 'tell application "System Events" to key code 125 using {command down, option down}'; sleep 1; shot page2
+fi
+if [ "$1" = drag ]; then
 echo "== drag"; pkill -x PDFCopy; cp "$D/thirdparty.pdf" "$HOME/Desktop/dragme.pdf"
 open -a "$APP"; sleep 3
 osascript -e 'tell application "System Events" to tell process "PDFCopy" to set position of window 1 to {0, 40}' -e 'tell application "System Events" to tell process "PDFCopy" to set size of window 1 to {700, 560}'
@@ -24,8 +29,8 @@ osascript -e 'tell application "Finder" to set desktop position of file "dragtwo
 pos=$(osascript -e 'tell application "Finder" to get desktop position of file "dragtwo.pdf" of desktop'); x=${pos%,*}; y=${pos#*, }
 cliclick -e 30 dd:$x,$y w:400 dm:$((x-20)),$y w:200 dm:700,300 w:200 dm:350,320 w:600 du:350,320; sleep 6
 echo "RESULT drag-over-open-pdf: $(dist/ax)"; shot drag-two
-echo "== doubleclick"; echo -n none | pbcopy; pkill -x PDFCopy; sleep 1; open -a "$APP" "$PWD/dist/Sample.pdf"; sleep 8
-osascript -e 'tell application "System Events" to key code 125 using {command down, option down}'; sleep 1; shot page2
+fi
+if [ "$1" = large ]; then
 echo "== large"; pkill -x PDFCopy; sleep 1; rm -rf "$C"; start=$(date +%s); open -a "$APP" "$D/large.pdf"; max=0; slow=0; first=
 while [ $(( $(date +%s) - start )) -lt 330 ]; do
   s=$(dist/ax); e=$(( $(date +%s) - start )); r=$(ps -o rss= -p "$(pgrep -x PDFCopy)" | tr -d ' '); [ -z "$r" ] && { echo "DIED at ${e}s"; break; }
@@ -36,4 +41,5 @@ while [ $(( $(date +%s) - start )) -lt 330 ]; do
 done
 echo "RESULT large: max rss $((max/1024))MB, slowest UI answer ${slow}ms"; sleep 4; ls -l "$C"; shot large
 pkill -x PDFCopy; sleep 1; start=$(date +%s); open -a "$APP" "$D/large.pdf"; for i in $(seq 40); do s=$(dist/ax); [[ "$s" == *"Ready ·"* ]] && break; sleep 0.5; done; echo "RESULT reopen from saved text: $(( $(date +%s) - start ))s $s"
+fi
 ls "$HOME/Library/Logs/DiagnosticReports" | grep -i pdfcopy && echo "CRASH REPORTS FOUND" || echo "no crash reports"
