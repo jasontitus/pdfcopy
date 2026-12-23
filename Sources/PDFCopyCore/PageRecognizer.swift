@@ -48,16 +48,13 @@ public struct VisionTextRecognizer: TextRecognizer {
         return (request.results ?? []).flatMap { observation -> [RecognizedRun] in
             guard let candidate = observation.topCandidates(1).first else { return [] }
             let string = candidate.string
+            let turns = quarterTurns(of: observation, pageSize: pageSize)
             // Keep punctuation with its word so copying preserves what was recognized.
             var runs: [RecognizedRun] = []
             for match in Self.word.matches(in: string, range: NSRange(string.startIndex..., in: string)) {
                 guard let range = Range(match.range, in: string),
                       let box = try? candidate.boundingBox(for: range) else { continue }
                 let normalized = box.boundingBox
-                // The corners follow the text, so the bottom edge gives the reading direction.
-                let dx = (box.bottomRight.x - box.bottomLeft.x) * pageSize.width
-                let dy = (box.bottomRight.y - box.bottomLeft.y) * pageSize.height
-                let turns = Int((atan2(dy, dx) / (.pi / 2)).rounded())
                 runs.append(RecognizedRun(text: String(string[range]), bounds: CGRect(
                     x: normalized.minX * pageSize.width, y: normalized.minY * pageSize.height,
                     width: normalized.width * pageSize.width, height: normalized.height * pageSize.height),
@@ -65,6 +62,14 @@ public struct VisionTextRecognizer: TextRecognizer {
             }
             return runs
         }
+    }
+
+    /// The corners follow the text, so the bottom edge gives the reading direction. It is taken
+    /// from the whole line, because the edge of a short word is too small to be reliable.
+    private func quarterTurns(of line: VNRectangleObservation, pageSize: CGSize) -> Int {
+        let angle = atan2((line.bottomRight.y - line.bottomLeft.y) * pageSize.height,
+                          (line.bottomRight.x - line.bottomLeft.x) * pageSize.width)
+        return angle.isFinite ? Int((angle / (.pi / 2)).rounded()) : 0
     }
 }
 

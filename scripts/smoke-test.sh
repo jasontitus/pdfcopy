@@ -26,12 +26,12 @@ rm -rf "$SAVED"
 
 open -a "$APP" "$PWD/dist/Sample.pdf"
 for _ in $(seq 60); do
-    if compgen -G "$SAVED/Recognized-v4/*.pdf" > /dev/null; then break; fi
+    if compgen -G "$SAVED/Recognized-v5/*.pdf" > /dev/null; then break; fi
     sleep 1
 done
 ls -lR "$SAVED" || true
 pgrep -x PDFCopy > /dev/null || { echo "PDFCopy is not running"; exit 1; }
-SAVED_PDF=$(compgen -G "$SAVED/Recognized-v4/*.pdf" | head -1) || { echo "No recognized text was saved"; exit 1; }
+SAVED_PDF=$(compgen -G "$SAVED/Recognized-v5/*.pdf" | head -1) || { echo "No recognized text was saved"; exit 1; }
 swift - "$SAVED_PDF" <<'SWIFT'
 import Foundation
 import PDFKit

@@ -122,4 +122,27 @@ final class ReadingToolsTests: XCTestCase {
             }
         }
     }
+
+    func testSingleCharactersInATableStayInTheirRows() throws {
+        let data = NSMutableData(); var box = CGRect(x: 0, y: 0, width: 612, height: 792)
+        let bitmap = try XCTUnwrap(CGContext(data: nil, width: 1836, height: 2376, bitsPerComponent: 8, bytesPerRow: 0,
+            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue))
+        bitmap.setFillColor(CGColor(gray: 1, alpha: 1)); bitmap.fill(CGRect(x: 0, y: 0, width: 1836, height: 2376))
+        bitmap.scaleBy(x: 3, y: 3)
+        let rows = [("Apples", "1", "8"), ("Oranges", "7", "I"), ("Bananas", "0", "-"), ("Cherries", "6", "9")]
+        for (index, row) in rows.enumerated() {
+            let y = 600 - CGFloat(index) * 50
+            draw(row.0, x: 60, y: y, size: 16, in: bitmap)
+            draw(row.1, x: 300, y: y, size: 16, in: bitmap); draw(row.2, x: 480, y: y, size: 16, in: bitmap)
+        }
+        let pdf = try XCTUnwrap(CGContext(consumer: XCTUnwrap(CGDataConsumer(data: data)), mediaBox: &box, nil))
+        pdf.beginPDFPage(nil); pdf.draw(try XCTUnwrap(bitmap.makeImage()), in: box); pdf.endPDFPage(); pdf.closePDF()
+        let source = try XCTUnwrap(PDFDocument(data: data as Data)), page = try XCTUnwrap(source.page(at: 0))
+        let runs = try RegionRecognizer.recognize(page, region: box)
+        XCTAssertEqual(runs.filter { $0.quarterTurns != 0 }.map(\.text), [])
+        // Vision may miss or misread a lone character, but every line must begin with its own row's label.
+        let lines = RegionRecognizer.text(from: runs).components(separatedBy: "\n")
+        XCTAssertEqual(lines.compactMap { $0.components(separatedBy: " ").first }, rows.map(\.0), lines.debugDescription)
+        withExtendedLifetime(source) {}
+    }
 }

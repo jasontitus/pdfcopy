@@ -50,7 +50,7 @@ public actor OCRCache {
     private static let partialMarker = Data("PDFCopy: unfinished, pages ".utf8)
     private static let folderPrefix = "Recognized-"
     public static let shared = OCRCache(directory: FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
-        .appendingPathComponent("PDFCopy/Recognized-v4", isDirectory: true))
+        .appendingPathComponent("PDFCopy/Recognized-v5", isDirectory: true))
     private let directory: URL
     private let maxBytes: Int
     private let maxEntries: Int
@@ -62,7 +62,7 @@ public actor OCRCache {
         self.maxEntries = maxEntries; self.lifetime = lifetime
     }
     public func lookup(source: Data) -> Lookup {
-        let signature = "PDFCopy-OCR-v4-\(ProcessInfo.processInfo.operatingSystemVersionString)".data(using: .utf8)!
+        let signature = "PDFCopy-OCR-v5-\(ProcessInfo.processInfo.operatingSystemVersionString)".data(using: .utf8)!
         var hasher = SHA256(); hasher.update(data: signature); hasher.update(data: source)
         let key = hasher.finalize().map { String(format: "%02x", $0) }.joined()
         let url = directory.appendingPathComponent(key).appendingPathExtension("pdf")

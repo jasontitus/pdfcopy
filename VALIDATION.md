@@ -96,10 +96,11 @@ The Mac bundle now runs in the App Sandbox. A CI smoke test opens the synthetic 
 
 ### Tests of the running apps
 
-The built Mac app and the iPhone simulator app were then driven with real clicks, drags, and taps, using PDFs made by ReportLab, pikepdf, and pyHanko and checking saved copies with qpdf and Poppler. These scripts were temporary and are not in the repository. They found four defects, now fixed:
+The built Mac app and the iPhone simulator app were then driven with real clicks, drags, and taps, using PDFs made by ReportLab, pikepdf, and pyHanko and checking saved copies with qpdf and Poppler. These scripts were temporary and are not in the repository. They found five defects, now fixed:
 
 - A PDF dropped on the window while another was open was ignored, because `PDFView` claims file drops and refuses them.
 - Recognized text was saved only when every page had succeeded. Finished pages are now saved during long documents and on quitting or opening another PDF; reopening continues with the rest.
+- Text that reads up, down, or upside down on the page was recognized but written as horizontal text, so it could not be selected, searched, or copied properly. It now follows its own direction, and Recognize Area returns it in reading order.
 - On iPhone, a tapped word was selected but not highlighted.
 - On iPhone, tapping empty space did not clear the selection, which also held back newly recognized text.
 
@@ -110,6 +111,6 @@ Results on GitHub's macOS 15 runners:
 - Quitting partway by Command-Q, by closing the window, or by script took about 1 second and kept every finished page.
 - A stamp, highlight, reply, form fields, links, bookmarks, a rotated and cropped page, a signed PDF, an owner-restricted PDF, a looping outline, extreme page sizes, and a truncated file caused no crash. A PDF that forbids copying was left alone.
 
-Known limits: a copy saved after OCR drops page labels, `UserUnit`, reply threading, and a digital signature's validity. The original file is never changed. Text that appears sideways on the page is recognized poorly.
+Known limits: a copy saved after OCR drops page labels, `UserUnit`, reply threading, and a digital signature's validity. The original file is never changed. Text near 45 degrees is treated as the nearest quarter turn.
 
 Still not covered: the private-document set and a physical iPhone or iPad.

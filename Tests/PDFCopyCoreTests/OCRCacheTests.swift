@@ -77,7 +77,7 @@ final class OCRCacheTests: XCTestCase {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             try Data("private".utf8).write(to: folder.appendingPathComponent("a.pdf"))
         }
-        let cache = OCRCache(directory: parent.appendingPathComponent("Recognized-v4"))
+        let cache = OCRCache(directory: parent.appendingPathComponent("Recognized-v5"))
         try await cache.store(.recognized(Data("kept".utf8)), for: cache.lookup(source: Data("a".utf8)))
         XCTAssertFalse(FileManager.default.fileExists(atPath: old.path), "Unreachable copies must not linger")
         XCTAssertTrue(FileManager.default.fileExists(atPath: unrelated.path))
