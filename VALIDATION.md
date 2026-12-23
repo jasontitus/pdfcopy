@@ -94,4 +94,22 @@ Defects found and fixed, each with a synthetic regression test:
 
 The Mac bundle now runs in the App Sandbox. A CI smoke test opens the synthetic sample in the signed bundle and confirms that recognized text is saved inside the container and that text saved by an unsandboxed build is removed.
 
-Not covered by this review: the private-document set was not rerun, no physical device was used, and dragging a PDF onto the sandboxed app, third-party stamp appearances, digital signatures, and real large documents still need a manual check.
+### Tests of the running apps
+
+The built Mac app and the iPhone simulator app were then driven with real clicks, drags, and taps, using PDFs made by ReportLab, pikepdf, and pyHanko and checking saved copies with qpdf and Poppler. These scripts were temporary and are not in the repository. They found four defects, now fixed:
+
+- A PDF dropped on the window while another was open was ignored, because `PDFView` claims file drops and refuses them.
+- Recognized text was saved only when every page had succeeded. Finished pages are now saved during long documents and on quitting or opening another PDF; reopening continues with the rest.
+- On iPhone, a tapped word was selected but not highlighted.
+- On iPhone, tapping empty space did not clear the selection, which also held back newly recognized text.
+
+Results on GitHub's macOS 15 runners:
+
+- Dragging from Finder works on an empty window and over an open PDF.
+- In a 300-page scan the first page was ready after 5 seconds. Memory peaked at 867 MB and the slowest accessibility response was 0.6 seconds during the 330 seconds measured, which covered about 190 pages.
+- Quitting partway by Command-Q, by closing the window, or by script took about 1 second and kept every finished page.
+- A stamp, highlight, reply, form fields, links, bookmarks, a rotated and cropped page, a signed PDF, an owner-restricted PDF, a looping outline, extreme page sizes, and a truncated file caused no crash. A PDF that forbids copying was left alone.
+
+Known limits: a copy saved after OCR drops page labels, `UserUnit`, reply threading, and a digital signature's validity. The original file is never changed. Text that appears sideways on the page is recognized poorly.
+
+Still not covered: the private-document set and a physical iPhone or iPad.
