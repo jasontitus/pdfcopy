@@ -71,32 +71,42 @@ final class PDFSearchModel: ObservableObject {
         searching = true
         task = Task { [weak self, document] in
             do { try await Task.sleep(nanoseconds: 180_000_000) } catch { return }
-            var found: [PDFSelection] = [], starts: [(page: Int, location: Int)] = []
-            for index in 0..<document.pageCount {
+            guard let visible = self?.visiblePage(in: document) else { return }
+            // Begin at the page being read, so that a limited search covers what follows it.
+            var hits: [(page: Int, location: Int, selection: PDFSelection)] = []
+            for index in Array(visible..<document.pageCount) + Array(0..<visible) {
                 guard !Task.isCancelled else { return }
-                guard found.count < limit else { break }
+                guard hits.count < limit else { break }
                 if let page = document.page(at: index), let string = page.string {
-                    for range in TextMatcher.ranges(of: needle, in: string, limit: limit - found.count) {
+                    for range in TextMatcher.ranges(of: needle, in: string, limit: limit - hits.count) {
                         guard let selection = page.selection(for: range) else { continue }
-                        found.append(selection); starts.append((index, range.location))
+                        hits.append((index, range.location, selection))
                     }
                 }
                 // Keep scrolling, typing, and cancellation responsive between pages.
                 await Task.yield()
             }
             guard let self, !Task.isCancelled, self.revision == token, self.document === document else { return }
-            self.matches = found; self.positions = starts
-            self.limited = found.count >= limit
+            hits.sort { ($0.page, $0.location) < ($1.page, $1.location) }
+            self.matches = hits.map(\.selection); self.positions = hits.map { ($0.page, $0.location) }
+            self.limited = hits.count >= limit
             // Stay on the same match, or begin a new search at the page being read.
-            let visiblePage = self.view?.currentPage.map { document.index(for: $0) } ?? 0
-            let start = self.anchor ?? (visiblePage == NSNotFound ? 0 : visiblePage, 0)
-            self.currentIndex = found.isEmpty ? -1 : starts.firstIndex { ($0.page, $0.location) >= start } ?? 0
+            let start = self.anchor ?? (visible, 0)
+            self.currentIndex = hits.isEmpty ? -1 : hits.firstIndex { ($0.page, $0.location) >= start } ?? 0
             self.searching = false
             self.highlight()
-            guard !found.isEmpty else { return }
-            self.anchor = starts[self.currentIndex]
-            if self.needsNavigation { self.needsNavigation = false; self.view?.go(to: found[self.currentIndex]) }
+            // Text recognized later must not move the reader, even if it is the first to match.
+            let navigates = self.needsNavigation
+            self.needsNavigation = false
+            guard !hits.isEmpty else { return }
+            self.anchor = self.positions[self.currentIndex]
+            if navigates { self.view?.go(to: self.matches[self.currentIndex]) }
         }
+    }
+
+    private func visiblePage(in document: PDFDocument) -> Int {
+        let index = view?.currentPage.map { document.index(for: $0) } ?? 0
+        return (0..<document.pageCount).contains(index) ? index : 0
     }
 
     private func highlight() {

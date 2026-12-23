@@ -62,8 +62,10 @@ struct MobilePDFView: UIViewRepresentable {
             if index != NSNotFound { model.currentPage = index }
         }
         @objc private func selectionChanged(_ notification: Notification) { model.selectionChanged() }
-        @objc private func visiblePagesChanged(_ notification: Notification) { pdf?.lockVisibleFormFields() }
-        func pdfViewWillClick(onLink sender: PDFView, with url: URL) { model.openLink(url) }
+        @objc private func visiblePagesChanged(_ notification: Notification) { model.visiblePagesChanged() }
+        nonisolated func pdfViewWillClick(onLink sender: PDFView, with url: URL) {
+            MainActor.assumeIsolated { model.openLink(url) }
+        }
         @objc private func selectWord(_ gesture: UITapGestureRecognizer) {
             guard let view = pdf, !model.selectingRegion, view.document?.allowsCopying == true else { return }
             let location = gesture.location(in: view)

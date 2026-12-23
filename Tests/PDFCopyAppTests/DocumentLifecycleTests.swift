@@ -80,7 +80,7 @@ final class DocumentLifecycleTests: XCTestCase {
 
     @MainActor func testPausedRetryCanBeResumed() async throws {
         let engine = ScriptedRecognizer(delay: 0.3)
-        let (model, _) = await open(try file(pages: 1), engine: engine)
+        let (model, view) = await open(try file(pages: 1), engine: engine)
         try await wait("Ready") { model.readyPages.contains(0) }
         model.retryPage(); XCTAssertTrue(model.running)
         model.toggleProcessing(); XCTAssertFalse(model.running)
@@ -88,6 +88,7 @@ final class DocumentLifecycleTests: XCTestCase {
         model.toggleProcessing()
         try await wait("Resumed retry finishes") { model.readyPages.contains(0) && !model.running }
         XCTAssertFalse(model.canResume)
+        withExtendedLifetime(view) {}
     }
 
     @MainActor func testFailedFirstPassRetriesWithoutDiscardingEmbeddedText() async throws {
@@ -111,7 +112,7 @@ final class DocumentLifecycleTests: XCTestCase {
     @MainActor func testRecognitionStaysStoppedInTheBackground() async throws {
         let engine = ScriptedRecognizer(delay: 0.1)
         let url = try file(pages: 4)
-        let (model, _) = await open(url, engine: engine)
+        let (model, view) = await open(url, engine: engine)
         XCTAssertTrue(model.running)
         model.suspend(); XCTAssertFalse(model.running)
         await model.load(url)
@@ -125,16 +126,38 @@ final class DocumentLifecycleTests: XCTestCase {
         // Pausing is the user's choice and survives a trip to the background.
         model.retryPage(); model.toggleProcessing(); model.suspend(); model.resume()
         XCTAssertFalse(model.running); XCTAssertTrue(model.canResume)
+        withExtendedLifetime(view) {}
+    }
+
+    @MainActor func testPDFOpenedBeforeReturningToTheForegroundIsRecognized() async throws {
+        let model = DocumentModel(cache: nil, engine: ScriptedRecognizer()), view = PDFView()
+        model.attach(view); model.suspend()
+        await model.load(try file(pages: 2)); view.document = model.document
+        XCTAssertFalse(model.running)
+        model.resume()
+        try await wait("Starts when active") { model.readyPages.count == 2 }
+    }
+
+    @MainActor func testApplyingImprovedTextDoesNotWaitForABatch() async throws {
+        let (model, view) = await open(try file(pages: 6), engine: ScriptedRecognizer(delay: 0.5))
+        try await wait("First page is recognized") { model.waitingPages.contains(0) }
+        view.setCurrentSelection(view.document?.page(at: 0)?.selection(for: NSRange(location: 0, length: 8)), animate: false)
+        model.selectionChanged(); XCTAssertTrue(model.canApplyText)
+        model.applyImprovedText()
+        try await wait("Applied while still running") { model.readyPages.contains(0) }
+        XCTAssertTrue(model.running)
+        model.toggleProcessing()
     }
 
     @MainActor func testUnreadableFileKeepsTheOpenDocument() async throws {
-        let (model, _) = await open(try file(pages: 1), engine: ScriptedRecognizer())
+        let (model, view) = await open(try file(pages: 1), engine: ScriptedRecognizer())
         let current = model.document
         let bad = FileManager.default.temporaryDirectory.appendingPathComponent("bad-\(UUID()).pdf")
         try Data("not a PDF".utf8).write(to: bad); files.append(bad)
         await model.load(bad)
         XCTAssertEqual(model.error, "This file is not a readable PDF.")
         XCTAssertTrue(model.document === current); XCTAssertFalse(model.opening)
+        XCTAssertTrue(view.document === current)
         model.error = nil
         await model.load(bad.appendingPathExtension("missing"))
         XCTAssertNotNil(model.error); XCTAssertTrue(model.document === current)

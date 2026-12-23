@@ -75,6 +75,9 @@ final class DocumentModel: ObservableObject {
     private var replacements: [Int: Data] = [:]
     private var composing: Set<Int> = []
     private var composedCount = 0
+    /// Pages in `replacements` or being composed whose embedded text was discarded on request.
+    private var rebuilt: Set<Int> = []
+    private var composesNow = false
     private var prepared: PreparedUpdate?
     /// The bytes behind the displayed document; nil while it is still the PDF as opened.
     private var displayedData: Data?
@@ -133,7 +136,12 @@ final class DocumentModel: ObservableObject {
 
     func open(_ url: URL) {
         openJob?.cancel()
-        openJob = Task { await load(url) }
+        // Take the access granted with a drop or an open request before the read moves to another thread.
+        let scoped = url.startAccessingSecurityScopedResource()
+        openJob = Task {
+            await load(url)
+            if scoped { url.stopAccessingSecurityScopedResource() }
+        }
     }
 
     /// The current PDF stays usable until the new one has been read successfully.
@@ -162,12 +170,14 @@ final class DocumentModel: ObservableObject {
         liveScrolling = false; lastViewportActivity = -Double.infinity
         worker = nil; composer = nil; prepared = nil; displayedData = nil
         pending = []; forced = []; failedRebuilds = []; completed = []; activeRequest = nil
-        replacements = [:]; composing = []; composedCount = 0
+        replacements = [:]; composing = []; composedCount = 0; rebuilt = []; composesNow = false
         readyPages = []; waitingPages = []; failedPages = []
         processed = 0; currentPage = 0; running = false
         hasSelection = false; selectionPreview = ""
         search.reset()
         sourceData = loaded.data; document = loaded.document; fileName = name
+        // iOS delivers a PDF opened from another app before this one becomes active again.
+        if suspended { resumesWhenActive = true }
         password = ""
         needsPassword = loaded.document.isLocked
         if needsPassword { status = "Enter the PDF password to open it" }
@@ -251,13 +261,15 @@ final class DocumentModel: ObservableObject {
     func suspend() {
         guard !suspended else { return }
         suspended = true
-        resumesWhenActive = running || openingCache || opening
+        resumesWhenActive = running || openingCache
         if running { toggleProcessing() }
     }
     func resume() {
         guard suspended else { return }
         suspended = false
         if resumesWhenActive, !running, !pending.isEmpty, !openingCache { runQueue() }
+        // iOS refuses to write protected files while the device is locked.
+        saveCompletedOCR()
     }
 
     private func runQueue() {
@@ -276,6 +288,7 @@ final class DocumentModel: ObservableObject {
                     guard !Task.isCancelled, self.generation == token else { return }
                     if let data = result.pdfData {
                         self.replacements[index] = data
+                        if replace { self.rebuilt.insert(index) } else { self.rebuilt.remove(index) }
                         self.waitingPages.insert(index); self.readyPages.remove(index)
                     } else if !self.waitingPages.contains(index) { self.readyPages.insert(index) }
                     self.failedPages.remove(index); self.failedRebuilds.remove(index)
@@ -327,39 +340,55 @@ final class DocumentModel: ObservableObject {
     }
 
     /// Each update rewrites the whole PDF, so long documents use increasingly large batches.
-    /// The page being read does not wait for a batch to fill.
+    /// Pages on screen do not wait for a batch to fill.
     private var shouldCompose: Bool {
-        !running || replacements.count >= max(updateBatchSize, composedCount)
-            || (pageCount > updateBatchSize && replacements[currentPage] != nil)
+        if !running || composesNow || replacements.count >= max(updateBatchSize, composedCount) { return true }
+        guard pageCount > updateBatchSize, let document else { return false }
+        return replacements[currentPage] != nil
+            || pdfView?.visiblePages.contains { replacements[document.index(for: $0)] != nil } == true
     }
 
     private func composeIfNeeded() {
         guard let composer, composing.isEmpty, !replacements.isEmpty, shouldCompose else { return }
         let batch = replacements, token = documentID
-        replacements = [:]; composing = Set(batch.keys)
+        replacements = [:]; composing = Set(batch.keys); composesNow = false
         Task { [weak self] in
-            let result: Result<DocumentComposer.Output, Error>
-            do { result = .success(try await composer.apply(batch)) } catch { result = .failure(error) }
+            let (output, failed) = await Self.compose(batch, with: composer)
             guard let self, self.documentID == token else { return }
-            self.finishComposing(result)
+            self.finishComposing(output, failed: failed)
         }
     }
 
-    private func finishComposing(_ result: Result<DocumentComposer.Output, Error>) {
-        let pages = composing
+    /// Splits a batch that fails, so that one bad page does not take the others with it.
+    private static func compose(_ batch: [Int: Data],
+                                with composer: DocumentComposer) async -> (DocumentComposer.Output?, failed: Set<Int>) {
+        do { return (try await composer.apply(batch), []) } catch {
+            guard batch.count > 1 else { return (nil, Set(batch.keys)) }
+            let firstHalf = Set(batch.keys.sorted().prefix(batch.count / 2))
+            let first = await compose(batch.filter { firstHalf.contains($0.key) }, with: composer)
+            let second = await compose(batch.filter { !firstHalf.contains($0.key) }, with: composer)
+            // The composer's results accumulate, so the later one has both halves.
+            return (second.0 ?? first.0, first.failed.union(second.failed))
+        }
+    }
+
+    private func finishComposing(_ output: DocumentComposer.Output?, failed: Set<Int>) {
+        let pages = composing.subtracting(failed)
         composing = []
-        switch result {
-        case .success(let output):
+        if let output {
             composedCount += pages.count
             // An update that has not been shown yet is already part of this one.
             prepared = PreparedUpdate(document: output.document, data: output.data,
                                       pages: pages.union(prepared?.pages ?? []))
-            scheduleDisplayUpdate()
-        case .failure:
-            failedPages.formUnion(pages.subtracting(replacements.keys))
-            updateWaitingPages()
-            updateIdleStatus()
         }
+        // A newer result for the same page may already be waiting.
+        let unavailable = failed.subtracting(replacements.keys)
+        failedPages.formUnion(unavailable)
+        failedRebuilds.formUnion(unavailable.intersection(rebuilt))
+        rebuilt.formIntersection(replacements.keys)
+        updateWaitingPages()
+        if !failed.isEmpty { updateIdleStatus() }
+        scheduleDisplayUpdate()
         composeIfNeeded()
     }
 
@@ -400,9 +429,14 @@ final class DocumentModel: ObservableObject {
         search.attach(document: update.document, view: view)
         displayedData = update.data; prepared = nil
         updateWaitingPages()
-        readyPages.formUnion(update.pages.subtracting(waitingPages))
+        readyPages.formUnion(update.pages.subtracting(waitingPages).subtracting(pending))
         updateIdleStatus()
         saveCompletedOCR()
+    }
+
+    func visiblePagesChanged() {
+        pdfView?.lockVisibleFormFields()
+        composeIfNeeded()
     }
 
     func attach(_ view: PDFView) {
@@ -413,6 +447,8 @@ final class DocumentModel: ObservableObject {
     func applyImprovedText() {
         pdfView?.clearSelection()
         hasSelection = false; selectionPreview = ""
+        composesNow = true
+        composeIfNeeded()
         scheduleDisplayUpdate()
     }
 
@@ -420,12 +456,17 @@ final class DocumentModel: ObservableObject {
         guard hasUnsavedOCR, cacheAllowed, remembersOCR, !running, pending.isEmpty, failedPages.isEmpty,
               waitingPages.isEmpty, pageCount > 0, let cache, let lookup = cacheLookup else { return }
         hasUnsavedOCR = false
+        let token = documentID
         let entry = displayedData.map(OCRCache.Entry.recognized) ?? .unchanged
         cacheWriting?.cancel()
         cacheWriting = Task { [weak self] in
             guard !Task.isCancelled else { return }
             do { try await cache.store(entry, for: lookup) }
-            catch { self?.cacheMessage = "Could not save OCR; the PDF is still available." }
+            catch {
+                guard let self else { return }
+                self.cacheMessage = "Could not save OCR; the PDF is still available."
+                if self.documentID == token { self.hasUnsavedOCR = true }
+            }
         }
     }
     /// Enforces the saved-text limits even if no PDF is opened.

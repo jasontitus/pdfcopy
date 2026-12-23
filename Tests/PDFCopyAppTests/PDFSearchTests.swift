@@ -90,6 +90,17 @@ final class PDFSearchTests: XCTestCase {
         XCTAssertTrue(other.currentPage === refreshed.page(at: 2), "OCR restarting a search must not cancel the jump to its result")
     }
 
+    @MainActor func testLateResultsDoNotMoveTheReader() async throws {
+        let original = try document(["Nothing", "Nothing", "Nothing"]), refreshed = try document(["Nothing", "Nothing", "Late word"])
+        let view = PDFView(frame: CGRect(x: 0, y: 0, width: 400, height: 600)); view.document = original
+        let search = PDFSearchModel(); search.attach(document: original, view: view)
+        search.query = "word"; try await wait(search)
+        XCTAssertEqual(search.countLabel, "No matches")
+        view.document = refreshed; search.attach(document: refreshed, view: view); try await wait(search)
+        XCTAssertEqual(search.countLabel, "1 of 1")
+        XCTAssertTrue(view.currentPage === refreshed.page(at: 0))
+    }
+
     @MainActor func testSearchStartsAtTheVisiblePageAndLimitsCommonQueries() async throws {
         let document = try document(["e e e", "e e e", "e e e"])
         let view = PDFView(frame: CGRect(x: 0, y: 0, width: 400, height: 600)); view.document = document
@@ -97,6 +108,7 @@ final class PDFSearchTests: XCTestCase {
         let search = PDFSearchModel(matchLimit: 5); search.attach(document: document, view: view)
         search.query = "e"; try await wait(search)
         XCTAssertEqual(search.matches.count, 5)
-        XCTAssertEqual(search.countLabel, "4 of 5+")
+        XCTAssertEqual(search.countLabel, "1 of 5+")
+        XCTAssertTrue(search.matches.allSatisfy { $0.pages.first !== document.page(at: 0) }, "Results begin where the reader is")
     }
 }

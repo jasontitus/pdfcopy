@@ -193,11 +193,13 @@ struct NativePDFView: NSViewRepresentable {
             observers.append(NotificationCenter.default.addObserver(forName: .PDFViewSelectionChanged, object: view, queue: .main) { [weak self] _ in
                 Task { @MainActor in self?.model.selectionChanged() }
             })
-            observers.append(NotificationCenter.default.addObserver(forName: .PDFViewVisiblePagesChanged, object: view, queue: .main) { [weak view] _ in
-                Task { @MainActor in view?.lockVisibleFormFields() }
+            observers.append(NotificationCenter.default.addObserver(forName: .PDFViewVisiblePagesChanged, object: view, queue: .main) { [weak self] _ in
+                Task { @MainActor in self?.model.visiblePagesChanged() }
             })
         }
-        func pdfViewWillClick(onLink sender: PDFView, with url: URL) { model.openLink(url) }
+        nonisolated func pdfViewWillClick(onLink sender: PDFView, with url: URL) {
+            MainActor.assumeIsolated { model.openLink(url) }
+        }
         func observeScrolling(in view: PDFView) {
             guard let scroll = view.documentView?.enclosingScrollView, observedScrollView !== scroll else { return }
             let center = NotificationCenter.default
