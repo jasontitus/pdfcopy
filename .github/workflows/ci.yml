@@ -1,0 +1,46 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+# The tests generate their own PDFs. Nothing here needs repository write access or secrets.
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  mac:
+    name: Mac tests and app bundle
+    # Branches in this repository already run on push; only forks need the PR event.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          persist-credentials: false
+      - name: Test
+        run: swift test
+      - name: Build app bundle
+        run: bash scripts/build-app.sh
+
+  ios:
+    name: iOS simulator tests
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork
+    runs-on: macos-15
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          persist-credentials: false
+      - name: Test
+        run: |
+          set -o pipefail
+          device=$(xcrun simctl list devices available | grep -Eo 'iPhone [^(]*\([0-9A-F-]{36}\)' | head -1 | grep -Eo '[0-9A-F-]{36}')
+          xcodebuild -project PDFCopy.xcodeproj -scheme PDFCopyIOS -destination "id=$device" \
+            -derivedDataPath .build/ios CODE_SIGNING_ALLOWED=NO test
