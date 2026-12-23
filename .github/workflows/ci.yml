@@ -10,7 +10,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-shot-${{ github.ref }}
   cancel-in-progress: true
 
 defaults:
@@ -37,6 +37,23 @@ jobs:
       - name: Open a scanned PDF in the built app
         if: ${{ !cancelled() }}
         run: bash scripts/smoke-test.sh
+
+  shot:
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          persist-credentials: false
+      - run: |
+          bash scripts/build-app.sh > /dev/null; swift scripts/make-sample.swift
+          shot() { screencapture -x s.png; sips -Z 1100 -s format jpeg -s formatOptions 60 s.png --out s.jpg > /dev/null; echo "SHOT $1 $(base64 -i s.jpg | tr -d '\n')"; }
+          open -a "$PWD/dist/PDFCopy.app"; sleep 5; shot empty
+          open -a "$PWD/dist/PDFCopy.app" "$PWD/dist/Sample.pdf"; sleep 9; shot doc
+          open -a "$PWD/dist/PDFCopy.app" "$PWD/dist/Sample.pdf"; sleep 4
+          osascript -e 'tell application "System Events" to tell process "PDFCopy" to get {count of windows, name of menu items of menu 1 of menu bar item "View" of menu bar 1, name of menu items of menu 1 of menu bar item "File" of menu bar 1}' || true
+          osascript -e 'tell application "System Events" to keystroke "f" using command down' -e 'delay 1' -e 'tell application "System Events" to keystroke "sentence is"' || true
+          sleep 3; shot search
 
   ios:
     name: iOS simulator tests
