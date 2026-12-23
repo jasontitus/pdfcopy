@@ -56,22 +56,18 @@ final class MobileDocumentTests: XCTestCase {
         coordinator.stop()
     }
 
-    @MainActor func testInboxCopyIsRemovedButUserFilesAreNot() async throws {
+    @MainActor func testOpeningNeverRemovesAFile() async throws {
+        // "Copy to PDFCopy" and AirDrop deliver to Inbox, which may hold the user's only copy.
         let documents = try XCTUnwrap(FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first)
         let inbox = documents.appendingPathComponent("Inbox")
         try FileManager.default.createDirectory(at: inbox, withIntermediateDirectories: true)
         let source = PDFDocument(); source.insert(PDFPage(), at: 0)
-        let data = try XCTUnwrap(source.dataRepresentation()), name = "\(UUID()).pdf"
-        let copied = inbox.appendingPathComponent(name), kept = documents.appendingPathComponent(name)
-        try data.write(to: copied); try data.write(to: kept)
-        defer { try? FileManager.default.removeItem(at: kept); try? FileManager.default.removeItem(at: copied) }
-        let unreadable = inbox.appendingPathComponent("bad-\(name)"); try Data("no".utf8).write(to: unreadable)
-        defer { try? FileManager.default.removeItem(at: unreadable) }
+        let url = inbox.appendingPathComponent("\(UUID()).pdf")
+        try XCTUnwrap(source.dataRepresentation()).write(to: url)
+        defer { try? FileManager.default.removeItem(at: url) }
         let model = DocumentModel(cache: nil)
-        for url in [copied, kept, unreadable] { await model.load(url) }
+        await model.load(url)
         XCTAssertEqual(model.pageCount, 1)
-        XCTAssertFalse(FileManager.default.fileExists(atPath: copied.path))
-        XCTAssertTrue(FileManager.default.fileExists(atPath: kept.path))
-        XCTAssertTrue(FileManager.default.fileExists(atPath: unreadable.path), "Keep a file that could not be opened")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: url.path))
     }
 }

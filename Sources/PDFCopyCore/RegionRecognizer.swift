@@ -9,7 +9,7 @@ public enum RegionRecognizer {
         let crop = region.standardized.applying(transform).intersection(bounds)
         guard !crop.isNull, crop.width >= 1, crop.height >= 1 else { throw RecognitionError.invalidPage }
         let image = try PageRenderer.render(page, region: crop, transform: transform, minimumScale: 6,
-                                            pixelBudget: 8_000_000, includesAnnotations: page.hasVisibleAnnotations)
+                                            pixelBudget: 8_000_000, includesAnnotations: !page.visibleAnnotations.isEmpty)
         try Task.checkCancellation()
         let runs = try engine.recognize(image, pageSize: crop.size)
         try Task.checkCancellation()

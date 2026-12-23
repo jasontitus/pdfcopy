@@ -76,6 +76,17 @@ final class ScanTextLayerTests: XCTestCase {
         XCTAssertNil(result.pdfData)
     }
 
+    func testStampOverACorrectScanDoesNotDiscardItsText() throws {
+        let original = try fixture(hidden: ["MORGAN", "RILEY"])
+        let page = try XCTUnwrap(original.page(at: 0))
+        let stamp = PDFAnnotation(bounds: boxes[0].insetBy(dx: -2, dy: -2), forType: .freeText, withProperties: nil)
+        stamp.contents = "APPROVED"; page.addAnnotation(stamp)
+        let runs = [RecognizedRun(text: "APPROVED", bounds: boxes[0]), fresh[1]]
+        let result = try PageRecognizer.process(page, engine: Fixed(runs: runs))
+        let text = PDFDocument(data: try XCTUnwrap(result.pdfData))?.string ?? ""
+        for expected in ["MORGAN", "RILEY", "APPROVED"] { XCTAssertTrue(text.contains(expected), text) }
+    }
+
     func testVisibleTextPreventsAutomaticFlattening() throws {
         let original = try fixture(hidden: ["M0RG4N", "R1LEY"], visibleText: true)
         let source = try XCTUnwrap(original.page(at: 0))

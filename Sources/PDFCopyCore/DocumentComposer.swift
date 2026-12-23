@@ -33,6 +33,8 @@ public actor DocumentComposer {
                 staging.insert(new, at: index)
                 for annotation in annotations {
                     old.removeAnnotation(annotation)
+                    // Adding a comment can bring its pop-up along.
+                    if annotation.type == "Popup", new.annotations.contains(where: { $0 === annotation }) { continue }
                     new.addAnnotation(annotation)
                 }
             }
@@ -76,22 +78,25 @@ public actor DocumentComposer {
             found.append(Destination(index: index, point: destination.point, zoom: destination.zoom, assign: assign))
         }
         for index in 0..<document.pageCount {
-            for annotation in document.page(at: index)?.annotations ?? [] where annotation.type == "Link" {
+            for annotation in document.page(at: index)?.annotations ?? [] {
                 if let action = annotation.action as? PDFActionGoTo {
                     add(action.destination) { annotation.action = PDFActionGoTo(destination: $0) }
-                } else {
+                } else if annotation.type == "Link" {
                     add(annotation.destination) { annotation.destination = $0 }
                 }
             }
         }
+        // A malformed outline can repeat entries without end, so limit the total as well as the depth.
+        var remaining = 20_000
         func visit(_ outline: PDFOutline, depth: Int) {
-            guard depth < 64 else { return }
+            guard depth < 64, remaining > 0 else { return }
+            remaining -= 1
             if let action = outline.action as? PDFActionGoTo {
                 add(action.destination) { outline.action = PDFActionGoTo(destination: $0) }
             } else {
                 add(outline.destination) { outline.destination = $0 }
             }
-            for index in 0..<outline.numberOfChildren {
+            for index in 0..<outline.numberOfChildren where remaining > 0 {
                 if let child = outline.child(at: index) { visit(child, depth: depth + 1) }
             }
         }

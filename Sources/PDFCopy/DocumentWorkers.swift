@@ -34,22 +34,8 @@ enum DocumentLoader {
         if let coordinationError { throw coordinationError }
         guard let data = try contents?.get(), let document = PDFDocument(data: data),
               document.isLocked || document.pageCount > 0 else { throw LoadError.unreadable }
-        #if os(iOS)
-        discardInboxCopy(url)
-        #endif
         return Loaded(document: document, data: data)
     }
-
-    #if os(iOS)
-    /// "Copy to PDFCopy" leaves a duplicate in Documents/Inbox that the user never asked to keep.
-    /// Files opened in place, or placed in PDFCopy's folder by the user, are not touched.
-    private static func discardInboxCopy(_ url: URL) {
-        guard let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first else { return }
-        let inbox = documents.appendingPathComponent("Inbox").resolvingSymlinksInPath().path
-        guard url.resolvingSymlinksInPath().deletingLastPathComponent().path == inbox else { return }
-        try? FileManager.default.removeItem(at: url)
-    }
-    #endif
 }
 
 actor OCRWorker {
@@ -74,7 +60,10 @@ actor RegionWorker {
     func recognize(data: Data, region: CGRect) throws -> String {
         try autoreleasepool {
             guard let doc = PDFDocument(data: data), let page = doc.page(at: 0) else { throw RecognitionError.invalidPage }
-            return try RegionRecognizer.text(from: RegionRecognizer.recognize(page, region: region))
+            // The page does not keep its document alive, and reads from it incorrectly once it is gone.
+            return try withExtendedLifetime(doc) {
+                try RegionRecognizer.text(from: RegionRecognizer.recognize(page, region: region))
+            }
         }
     }
 }

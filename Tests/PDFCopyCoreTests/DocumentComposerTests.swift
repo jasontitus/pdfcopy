@@ -15,6 +15,15 @@ final class DocumentComposerTests: XCTestCase {
     private let word = RecognizedRun(text: "Recognized", bounds: CGRect(x: 60, y: 300, width: 120, height: 20))
     private let crop = CGRect(x: 20, y: 30, width: 360, height: 500)
 
+    /// A PDFPage does not keep its document alive, and PDFKit misreads the page once it is gone.
+    private var retained: [PDFDocument] = []
+    override func tearDown() { retained = [] }
+    private func firstPage(_ data: Data?) throws -> PDFPage {
+        let document = try XCTUnwrap(PDFDocument(data: XCTUnwrap(data)))
+        retained.append(document)
+        return try XCTUnwrap(document.page(at: 0))
+    }
+
     private func draw(_ text: String, at point: CGPoint, in context: CGContext) {
         context.textMatrix = .identity; context.textPosition = point
         let font = CTFontCreateWithName("Helvetica" as CFString, 18, nil)
@@ -126,7 +135,7 @@ final class DocumentComposerTests: XCTestCase {
         let again = try await composer.apply(recognize(data, pages: [0], replace: true)).document
         try check(again)
         XCTAssertEqual(again.page(at: 0)?.string?.trimmingCharacters(in: .whitespacesAndNewlines), "Recognized")
-        let source = try XCTUnwrap(PDFDocument(data: data)?.page(at: 0))
+        let source = try firstPage(data)
         XCTAssertLessThan(difference(try pixels(source), try pixels(XCTUnwrap(again.page(at: 0)))), 0.01,
                           "A rebuilt page must look the same, with each annotation painted once")
     }
@@ -152,7 +161,7 @@ final class DocumentComposerTests: XCTestCase {
 
     func testAnnotationsAreRecognizedAlongWithThePage() throws {
         for rotation in [0, 90, 180, 270] {
-            let page = try XCTUnwrap(PDFDocument(data: fixture(rotation: rotation))?.page(at: 0))
+            let page = try firstPage(fixture(rotation: rotation))
             let (bounds, transform) = try PageRecognizer.geometry(for: page)
             func image(_ annotations: Bool) throws -> [UInt8] {
                 let image = try PageRenderer.render(page, region: bounds, transform: transform, minimumScale: 1,
@@ -163,7 +172,7 @@ final class DocumentComposerTests: XCTestCase {
             XCTAssertGreaterThan(changed, 0, "The typed note and form value must be visible to OCR")
             XCTAssertLessThan(changed, 0.1, "Both renderers must place the page identically, rotation \(rotation)")
         }
-        let page = try XCTUnwrap(PDFDocument(data: fixture())?.page(at: 0))
+        let page = try firstPage(fixture())
         let text = try RegionRecognizer.text(from: RegionRecognizer.recognize(page, region: CGRect(x: 40, y: 130, width: 240, height: 120)))
         XCTAssertTrue(text.contains("Typed note"), text)
         XCTAssertTrue(text.contains("Filled value"), text)
@@ -175,12 +184,12 @@ final class DocumentComposerTests: XCTestCase {
             let pdf = try XCTUnwrap(CGContext(consumer: XCTUnwrap(CGDataConsumer(data: data)), mediaBox: &box, nil))
             pdf.beginPDFPage(nil); pdf.endPDFPage(); pdf.closePDF()
             let recorder = Recorder()
-            _ = try PageRecognizer.process(XCTUnwrap(PDFDocument(data: data as Data)?.page(at: 0)), engine: recorder)
+            _ = try PageRecognizer.process(firstPage(data as Data), engine: recorder)
             let image = try XCTUnwrap(recorder.image)
             XCTAssertLessThanOrEqual(max(image.width, image.height), 16_385)
             XCTAssertLessThanOrEqual(image.width * image.height, 16_100_000)
         }
-        let page = try XCTUnwrap(PDFDocument(data: fixture())?.page(at: 0))
+        let page = try firstPage(fixture())
         for region in [CGRect(x: 0, y: 0, width: CGFloat.infinity, height: 10), CGRect(x: 0, y: 0, width: 1e300, height: 1e300)] {
             // Must throw or clamp; converting an out-of-range size to Int would crash.
             _ = try? PageRenderer.render(page, region: region, transform: .identity, minimumScale: 3,
@@ -197,9 +206,42 @@ final class DocumentComposerTests: XCTestCase {
         let data = NSMutableData(); var box = CGRect(x: 0, y: 0, width: 612, height: 792)
         let pdf = try XCTUnwrap(CGContext(consumer: XCTUnwrap(CGDataConsumer(data: data)), mediaBox: &box, nil))
         pdf.beginPDFPage(nil); pdf.draw(noise, in: box); pdf.endPDFPage(); pdf.closePDF()
-        let result = try PageRecognizer.process(XCTUnwrap(PDFDocument(data: data as Data)?.page(at: 0)),
+        let result = try PageRecognizer.process(firstPage(data as Data),
                                                 replaceExistingText: true, engine: Fixed(runs: [word]))
         let raw = 1836 * 2376 * 3
         XCTAssertLessThan(try XCTUnwrap(result.pdfData).count, raw / 3, "A grainy scan must not be stored uncompressed")
+    }
+
+    func testCommentPopupsAreNeitherLostNorRepeated() async throws {
+        let document = try XCTUnwrap(PDFDocument(data: fixture())), page = try XCTUnwrap(document.page(at: 0))
+        let comment = PDFAnnotation(bounds: CGRect(x: 300, y: 500, width: 20, height: 20), forType: .text, withProperties: nil)
+        comment.contents = "Remark"
+        let popup = PDFAnnotation(bounds: CGRect(x: 200, y: 520, width: 100, height: 60), forType: .popup, withProperties: nil)
+        page.addAnnotation(comment); page.addAnnotation(popup); comment.popup = popup
+        let data = try XCTUnwrap(document.dataRepresentation())
+        func types(_ document: PDFDocument?) -> [String] { (document?.page(at: 0)?.annotations ?? []).map { $0.type ?? "" }.sorted() }
+        let composer = DocumentComposer(base: data)
+        for _ in 0..<2 {
+            let output = try await composer.apply(recognize(data, pages: [0])).document
+            XCTAssertEqual(types(output), types(PDFDocument(data: data)))
+            XCTAssertEqual(output.page(at: 0)?.annotations.first { $0.type == "Text" }?.contents, "Remark")
+        }
+    }
+
+    func testBothRenderersAgreeWhenTheCropBoxExceedsThePage() throws {
+        var media = CGRect(x: 50, y: 40, width: 300, height: 400), crop = CGRect(x: 0, y: 0, width: 500, height: 600)
+        let data = NSMutableData()
+        let pdf = try XCTUnwrap(CGContext(consumer: XCTUnwrap(CGDataConsumer(data: data)), mediaBox: &media, nil))
+        pdf.beginPDFPage([kCGPDFContextCropBox as String: Data(bytes: &crop, count: MemoryLayout<CGRect>.size)] as CFDictionary)
+        pdf.setFillColor(CGColor(gray: 0, alpha: 1)); pdf.fill(CGRect(x: 80, y: 90, width: 120, height: 60))
+        pdf.endPDFPage(); pdf.closePDF()
+        let page = try firstPage(data as Data)
+        let (bounds, transform) = try PageRecognizer.geometry(for: page)
+        let images = try [false, true].map { annotations in
+            let image = try PageRenderer.render(page, region: bounds, transform: transform, minimumScale: 1,
+                                                pixelBudget: 300_000, includesAnnotations: annotations)
+            return [UInt8](try XCTUnwrap(image.dataProvider?.data) as Data)
+        }
+        XCTAssertLessThan(difference(images[0], images[1]), 0.005)
     }
 }

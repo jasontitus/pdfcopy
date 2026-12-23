@@ -65,8 +65,12 @@ public actor OCRCache {
     public func clear() throws {
         // In-flight work using an earlier lookup may not silently recreate cleared files.
         epoch &+= 1
-        for folder in outdatedFolders() { try FileManager.default.removeItem(at: folder) }
-        if FileManager.default.fileExists(atPath: directory.path) { try FileManager.default.removeItem(at: directory) }
+        // Try every folder before reporting a failure, starting with the current one.
+        var failure: Error?
+        for folder in [directory] + outdatedFolders() where FileManager.default.fileExists(atPath: folder.path) {
+            do { try FileManager.default.removeItem(at: folder) } catch { failure = failure ?? error }
+        }
+        if let failure { throw failure }
     }
     public func size() -> Int { (try? entries().reduce(0) { $0 + $1.size }) ?? 0 }
     private func entries() throws -> [(url: URL, size: Int, date: Date)] {

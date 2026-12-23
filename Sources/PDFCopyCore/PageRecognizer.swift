@@ -81,7 +81,7 @@ public enum PageRecognizer {
                                engine: any TextRecognizer = VisionTextRecognizer()) throws -> PageRecognitionResult {
         guard let ref = page.pageRef else { throw RecognitionError.invalidPage }
         let (bounds, transform) = try geometry(for: page)
-        let hasAnnotations = page.hasVisibleAnnotations
+        let hasAnnotations = !page.visibleAnnotations.isEmpty
         // Keep card-sized scans large enough for small lettering. Ordinary pages retain
         // the 216 DPI baseline; all renders remain capped at 16 MP.
         func render(includesAnnotations: Bool) throws -> CGImage {
@@ -149,6 +149,9 @@ public enum PageRecognizer {
     private static func shouldRebuildScanText(_ page: PDFPage, recognized: [RecognizedRun],
                                               transform: CGAffineTransform) -> Bool {
         guard let ref = page.pageRef, ScanTextLayer.isImageWithOnlyInvisibleText(ref) else { return false }
+        // A stamp or note over the scan says nothing about the quality of the scan's own text.
+        let annotated = page.visibleAnnotations.map { $0.bounds.applying(transform) }
+        let recognized = recognized.filter { run in !annotated.contains { $0.intersects(run.bounds) } }
         let native = normalized(page.string ?? "")
         let fresh = normalized(recognized.map(\.text).joined(separator: " "))
         // Do not discard a populated OCR layer when the new engine recognizes very

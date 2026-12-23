@@ -53,8 +53,8 @@ enum PageRenderer {
 
 extension PDFPage {
     /// Form values, stamps, and typed notes are visible on the page but absent from its content stream.
-    var hasVisibleAnnotations: Bool {
-        annotations.contains { annotation in
+    var visibleAnnotations: [PDFAnnotation] {
+        annotations.filter { annotation in
             annotation.shouldDisplay && !["Link", "Popup", "Text"].contains(annotation.type ?? "")
         }
     }

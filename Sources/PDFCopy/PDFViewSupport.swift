@@ -21,7 +21,9 @@ extension PDFView {
     /// PDFCopy cannot save edits, and an OCR refresh would silently drop them.
     func lockVisibleFormFields() {
         for page in visiblePages {
-            for annotation in page.annotations where annotation.type == "Widget" && !annotation.isReadOnly {
+            for annotation in page.annotations where annotation.type == "Widget" && !annotation.isReadOnly
+                // Push buttons hold no value and can be navigation.
+                && !(annotation.widgetFieldType == .button && annotation.widgetControlType == .pushButtonControl) {
                 annotation.isReadOnly = true
             }
         }

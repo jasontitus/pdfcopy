@@ -9,7 +9,16 @@ final class PageRecognizerTests: XCTestCase {
         func recognize(_ image: CGImage, pageSize: CGSize) throws -> [RecognizedRun] { runs }
     }
 
-    func makePDF(scanned: Bool, rotation: Int = 0, mixed: Bool = false) throws -> PDFPage {
+    /// A PDFPage does not keep its document alive, and PDFKit misreads the page once it is gone.
+    private var retained: [PDFDocument] = []
+    override func tearDown() { retained = [] }
+    private func firstPage(_ data: Data?) throws -> PDFPage {
+        let document = try XCTUnwrap(PDFDocument(data: XCTUnwrap(data)))
+        retained.append(document)
+        return try XCTUnwrap(document.page(at: 0))
+    }
+
+    private func makePDF(scanned: Bool, rotation: Int = 0, mixed: Bool = false) throws -> PDFPage {
         let data = NSMutableData()
         var bounds = CGRect(x: 0, y: 0, width: 612, height: 792)
         let context = CGContext(consumer: CGDataConsumer(data: data)!, mediaBox: &bounds, nil)!
@@ -25,7 +34,7 @@ final class PageRecognizerTests: XCTestCase {
         }
         if !scanned { draw("Native text stays selectable.", at: CGPoint(x: 60, y: 700), in: context) }
         context.endPDFPage(); context.closePDF()
-        let page = try XCTUnwrap(PDFDocument(data: data as Data)?.page(at: 0))
+        let page = try firstPage(data as Data)
         page.rotation = rotation
         return page
     }
@@ -43,17 +52,18 @@ final class PageRecognizerTests: XCTestCase {
         let source = try makePDF(scanned: true)
         let box = CGRect(x: 60, y: 540, width: 100, height: 26)
         let result = try PageRecognizer.process(source, engine: FixedRecognizer(runs: [.init(text: "Scanned", bounds: box)]))
-        let page = try XCTUnwrap(PDFDocument(data: XCTUnwrap(result.pdfData))?.page(at: 0))
+        let page = try firstPage(result.pdfData)
         XCTAssertEqual(page.string?.trimmingCharacters(in: .whitespacesAndNewlines), "Scanned")
         XCTAssertEqual(page.selectionForWord(at: CGPoint(x: box.midX, y: box.midY))?.string, "Scanned")
         XCTAssertTrue(page.selection(for: box)?.string?.contains("Scanned") == true)
-        XCTAssertEqual(source.numberOfCharacters, 0, "Original page must remain unchanged")
+        // Some macOS versions report a single space for a page without text.
+        XCTAssertEqual(source.string?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "", "", "Original page must remain unchanged")
     }
 
     func testVisionRecognizesScanAndProducesCopyableWords() throws {
         let source = try makePDF(scanned: true)
         let result = try PageRecognizer.process(source)
-        let page = try XCTUnwrap(PDFDocument(data: XCTUnwrap(result.pdfData))?.page(at: 0))
+        let page = try firstPage(result.pdfData)
         XCTAssertTrue(page.string?.contains("Scanned words, ready to copy.") == true, page.string ?? "No text")
         XCTAssertGreaterThan(result.addedWordCount, 3)
     }
@@ -61,7 +71,7 @@ final class PageRecognizerTests: XCTestCase {
     func testMixedPagePreservesNativeTextWithoutDuplicateOCR() throws {
         let source = try makePDF(scanned: false, mixed: true)
         let result = try PageRecognizer.process(source)
-        let page = try XCTUnwrap(PDFDocument(data: XCTUnwrap(result.pdfData))?.page(at: 0))
+        let page = try firstPage(result.pdfData)
         let text = try XCTUnwrap(page.string)
         XCTAssertTrue(text.contains("Scanned words, ready to copy."), text)
         XCTAssertEqual(text.components(separatedBy: "Native").count - 1, 1, text)
@@ -80,12 +90,12 @@ final class PageRecognizerTests: XCTestCase {
             page.setBounds(CGRect(x: 30, y: 40, width: 550, height: 720), for: .cropBox)
             // Serialize to commit PDFKit crop/rotation changes to the CGPDFPage.
             let doc = PDFDocument(); doc.insert(page, at: 0)
-            let reread = try XCTUnwrap(PDFDocument(data: XCTUnwrap(doc.dataRepresentation()))?.page(at: 0))
+            let reread = try firstPage(doc.dataRepresentation())
             let (bounds, transform) = try PageRecognizer.geometry(for: reread)
             XCTAssertEqual(bounds.width, angle % 180 == 0 ? 550 : 720)
             let box = CGRect(x: 80, y: 200, width: 90, height: 24)
             let result = try PageRecognizer.process(reread, engine: FixedRecognizer(runs: [.init(text: "Rotated", bounds: box)]))
-            let output = try XCTUnwrap(PDFDocument(data: XCTUnwrap(result.pdfData))?.page(at: 0))
+            let output = try firstPage(result.pdfData)
             // The page keeps its own coordinate system; the box above is in displayed coordinates.
             let center = CGPoint(x: box.midX, y: box.midY).applying(transform.inverted())
             XCTAssertEqual(output.selectionForWord(at: center)?.string, "Rotated", "rotation \(angle)")
@@ -99,7 +109,7 @@ final class PageRecognizerTests: XCTestCase {
         let source = try makePDF(scanned: false)
         let result = try PageRecognizer.process(source, replaceExistingText: true,
             engine: FixedRecognizer(runs: [.init(text: "Corrected", bounds: CGRect(x: 60, y: 700, width: 150, height: 24))]))
-        let page = try XCTUnwrap(PDFDocument(data: XCTUnwrap(result.pdfData))?.page(at: 0))
+        let page = try firstPage(result.pdfData)
         XCTAssertEqual(page.string?.trimmingCharacters(in: .whitespacesAndNewlines), "Corrected")
         XCTAssertTrue(source.string?.contains("Native") == true)
     }
@@ -108,7 +118,7 @@ final class PageRecognizerTests: XCTestCase {
         let source = try makePDF(scanned: true)
         let result = try PageRecognizer.process(source, engine: FixedRecognizer(runs: [
             .init(text: "Invisible overlay", bounds: CGRect(x: 40, y: 400, width: 200, height: 40))]))
-        let output = try XCTUnwrap(PDFDocument(data: XCTUnwrap(result.pdfData))?.page(at: 0))
+        let output = try firstPage(result.pdfData)
         func pixels(_ page: PDFPage) throws -> Data {
             let (bounds, transform) = try PageRecognizer.geometry(for: page)
             let bitmap = CGContext(data: nil, width: 612, height: 792, bitsPerComponent: 8, bytesPerRow: 612 * 4,

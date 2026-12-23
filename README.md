@@ -59,7 +59,7 @@ Requires iOS/iPadOS 17+ and Xcode with the iOS SDK.
 4. Click **Run**. Once installed, open PDFCopy and tap the folder to choose a PDF from Files. You can also use a PDF's Share menu and choose PDFCopy when offered.
 5. Tap a word to select it precisely, or touch and hold and adjust the selection handles to select more, then use **Copy**. Pinch to zoom; tap Search to find text.
 
-This is a development install, not an App Store or TestFlight release. Real-device signing requires your Apple development account; simulator builds do not. Recognition pauses when the app enters the background and resumes when it becomes active. If you use “Copy to PDFCopy” from a Share menu, iOS makes a duplicate for the app; PDFCopy deletes that duplicate once the PDF is open. A Files provider may download the original PDF (for example from iCloud); OCR and search themselves run locally.
+This is a development install, not an App Store or TestFlight release. Real-device signing requires your Apple development account; simulator builds do not. Recognition pauses when the app enters the background and resumes when it becomes active. PDFs that iOS copies to the app, for example from AirDrop, stay in **On My iPhone → PDFCopy → Inbox** in Files until you delete them. A Files provider may download the original PDF (for example from iCloud); OCR and search themselves run locally.
 
 For a simulator build from Terminal:
 
@@ -98,7 +98,7 @@ swift test --disable-sandbox
 
 Tests exercise actual Vision OCR on generated scans, mixed native/scanned content, duplicate suppression, invisible-text selection, unchanged page appearance, rotated/cropped geometry, and forced text replacement. An app-level regression test covers background OCR, live document refresh, deferred updates during selection, and accessibility traversal. See [PLAN.md](PLAN.md) for scope, later phases, and remaining release validation.
 
-GitHub Actions runs the Mac and iOS suites on every push. It also runs `scripts/smoke-test.sh`, which opens the synthetic sample in the built, sandboxed app and checks the saved text. That script clears PDFCopy's saved text, so run it locally only if you do not mind losing it.
+GitHub Actions runs the Mac and iOS suites on every push. It also runs `scripts/smoke-test.sh`, which opens the synthetic sample in the built, sandboxed app and checks the saved text. That script clears PDFCopy's saved text, so it runs only on CI unless you pass `--clear-saved-text`.
 
 ## Structure
 
