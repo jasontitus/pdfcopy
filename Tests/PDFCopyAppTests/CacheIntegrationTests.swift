@@ -127,4 +127,28 @@ final class CacheIntegrationTests: XCTestCase {
         XCTAssertTrue(other.document?.string?.contains("Recovered") == true)
         XCTAssertFalse(other.document?.string?.contains("Saved words") == true)
     }
+
+    @MainActor func testFailedSaveIsRetriedWhenTheAppReturns() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let suite = "PDFCopyTests.\(UUID())"; let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let folder = root.appendingPathComponent("cache"), url = root.appendingPathComponent("source.pdf")
+        try Data("a file where the folder belongs".utf8).write(to: folder)
+        try XCTUnwrap(source().dataRepresentation()).write(to: url)
+        let cache = OCRCache(directory: folder), view = PDFView()
+        let model = DocumentModel(cache: cache, defaults: defaults); model.attach(view)
+        await model.load(url); view.document = model.document
+        try await finish(model)
+        var deadline = Date().addingTimeInterval(3)
+        while model.cacheMessage.isEmpty, Date() < deadline { try await Task.sleep(nanoseconds: 20_000_000) }
+        XCTAssertFalse(model.cacheMessage.isEmpty)
+        try FileManager.default.removeItem(at: folder)
+        model.suspend(); model.resume()
+        deadline = Date().addingTimeInterval(3)
+        while !model.cacheMessage.isEmpty, Date() < deadline { try await Task.sleep(nanoseconds: 20_000_000) }
+        let size = await cache.size()
+        XCTAssertGreaterThan(size, 0); XCTAssertEqual(model.cacheMessage, "")
+    }
 }

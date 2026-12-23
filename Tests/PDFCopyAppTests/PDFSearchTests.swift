@@ -91,14 +91,19 @@ final class PDFSearchTests: XCTestCase {
     }
 
     @MainActor func testLateResultsDoNotMoveTheReader() async throws {
-        let original = try document(["Nothing", "Nothing", "Nothing"]), refreshed = try document(["Nothing", "Nothing", "Late word"])
+        let original = try document(["Nothing", "Nothing", "Nothing"]), refreshed = try document(["Nothing", "Late word", "Late word"])
         let view = PDFView(frame: CGRect(x: 0, y: 0, width: 400, height: 600)); view.document = original
         let search = PDFSearchModel(); search.attach(document: original, view: view)
         search.query = "word"; try await wait(search)
         XCTAssertEqual(search.countLabel, "No matches")
         view.document = refreshed; search.attach(document: refreshed, view: view); try await wait(search)
-        XCTAssertEqual(search.countLabel, "1 of 1")
+        XCTAssertEqual(search.countLabel, "1 of 2")
         XCTAssertTrue(view.currentPage === refreshed.page(at: 0))
+        search.move(1)
+        XCTAssertEqual(search.countLabel, "1 of 2", "Next must not skip a match the reader has not seen")
+        XCTAssertTrue(view.currentPage === refreshed.page(at: 1))
+        search.move(1)
+        XCTAssertEqual(search.countLabel, "2 of 2")
     }
 
     @MainActor func testSearchStartsAtTheVisiblePageAndLimitsCommonQueries() async throws {

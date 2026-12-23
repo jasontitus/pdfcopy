@@ -72,6 +72,7 @@ final class DocumentModel: ObservableObject {
         let pages: Set<Int>
     }
     private var composer: DocumentComposer?
+    private var composition: Task<Void, Never>?
     private var replacements: [Int: Data] = [:]
     private var composing: Set<Int> = []
     private var composedCount = 0
@@ -163,7 +164,7 @@ final class DocumentModel: ObservableObject {
     }
 
     private func show(_ loaded: DocumentLoader.Loaded, name: String) {
-        job?.cancel(); cacheOpening?.cancel(); cacheWriting?.cancel(); regionJob?.cancel(); displayUpdate?.cancel()
+        job?.cancel(); cacheOpening?.cancel(); cacheWriting?.cancel(); regionJob?.cancel(); displayUpdate?.cancel(); composition?.cancel()
         generation = UUID(); documentID = UUID(); regionGeneration = UUID()
         cacheLookup = nil; openingCache = false; cacheAllowed = false; hasUnsavedOCR = false
         selectingRegion = false; showsRegionResult = false; recognizingRegion = false; regionText = ""
@@ -352,7 +353,7 @@ final class DocumentModel: ObservableObject {
         guard let composer, composing.isEmpty, !replacements.isEmpty, shouldCompose else { return }
         let batch = replacements, token = documentID
         replacements = [:]; composing = Set(batch.keys); composesNow = false
-        Task { [weak self] in
+        composition = Task { [weak self] in
             let (output, failed) = await Self.compose(batch, with: composer)
             guard let self, self.documentID == token else { return }
             self.finishComposing(output, failed: failed)
@@ -363,7 +364,7 @@ final class DocumentModel: ObservableObject {
     private static func compose(_ batch: [Int: Data],
                                 with composer: DocumentComposer) async -> (DocumentComposer.Output?, failed: Set<Int>) {
         do { return (try await composer.apply(batch), []) } catch {
-            guard batch.count > 1 else { return (nil, Set(batch.keys)) }
+            guard batch.count > 1, !Task.isCancelled else { return (nil, Set(batch.keys)) }
             let firstHalf = Set(batch.keys.sorted().prefix(batch.count / 2))
             let first = await compose(batch.filter { firstHalf.contains($0.key) }, with: composer)
             let second = await compose(batch.filter { !firstHalf.contains($0.key) }, with: composer)
@@ -461,10 +462,13 @@ final class DocumentModel: ObservableObject {
         cacheWriting?.cancel()
         cacheWriting = Task { [weak self] in
             guard !Task.isCancelled else { return }
-            do { try await cache.store(entry, for: lookup) }
-            catch {
+            let failure = "Could not save OCR; the PDF is still available."
+            do {
+                try await cache.store(entry, for: lookup)
+                if self?.cacheMessage == failure { self?.cacheMessage = "" }
+            } catch {
                 guard let self else { return }
-                self.cacheMessage = "Could not save OCR; the PDF is still available."
+                self.cacheMessage = failure
                 if self.documentID == token { self.hasUnsavedOCR = true }
             }
         }

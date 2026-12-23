@@ -87,6 +87,15 @@ final class ScanTextLayerTests: XCTestCase {
         for expected in ["MORGAN", "RILEY", "APPROVED"] { XCTAssertTrue(text.contains(expected), text) }
     }
 
+    func testHighlightsDoNotPreventRepairOfAScan() throws {
+        let original = try fixture(hidden: ["M0RG4N", "R1LEY"])
+        let page = try XCTUnwrap(original.page(at: 0))
+        for box in boxes { page.addAnnotation(PDFAnnotation(bounds: box, forType: .highlight, withProperties: nil)) }
+        let result = try PageRecognizer.process(page, engine: Fixed(runs: fresh))
+        let text = PDFDocument(data: try XCTUnwrap(result.pdfData))?.string ?? ""
+        XCTAssertTrue(text.contains("MORGAN"), text); XCTAssertFalse(text.contains("M0RG4N"), text)
+    }
+
     func testVisibleTextPreventsAutomaticFlattening() throws {
         let original = try fixture(hidden: ["M0RG4N", "R1LEY"], visibleText: true)
         let source = try XCTUnwrap(original.page(at: 0))

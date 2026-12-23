@@ -150,13 +150,17 @@ public enum PageRecognizer {
                                               transform: CGAffineTransform) -> Bool {
         guard let ref = page.pageRef, ScanTextLayer.isImageWithOnlyInvisibleText(ref) else { return false }
         // A stamp or note over the scan says nothing about the quality of the scan's own text.
-        let annotated = page.visibleAnnotations.map { $0.bounds.applying(transform) }
-        let recognized = recognized.filter { run in !annotated.contains { $0.intersects(run.bounds) } }
-        let native = normalized(page.string ?? "")
+        // Highlights and drawings add no text, so what they cover still counts.
+        let covering = page.annotations.filter { ["FreeText", "Stamp", "Widget"].contains($0.type ?? "") }.map(\.bounds)
+        let recognized = recognized.filter { run in
+            !covering.contains { $0.applying(transform).intersects(run.bounds) }
+        }
+        let covered = covering.reduce(0) { $0 + normalized(page.selection(for: $1)?.string ?? "").count }
+        let native = normalized(page.string ?? "").count - covered
         let fresh = normalized(recognized.map(\.text).joined(separator: " "))
         // Do not discard a populated OCR layer when the new engine recognizes very
         // little (for example, an unsupported script). A manual retry remains available.
-        guard !native.isEmpty, Double(fresh.count) >= Double(native.count) * 0.8 else { return false }
+        guard native > 0, Double(fresh.count) >= Double(native) * 0.8 else { return false }
         return recognized.contains { run in
             let expected = normalized(run.text)
             guard run.confidence >= 0.85, expected.count >= 3 else { return false }

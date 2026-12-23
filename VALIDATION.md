@@ -78,3 +78,20 @@ The Mac suite passes 27 synthetic tests (one separate private-document test skip
 A live Mac UI check drew a region around a sentence, obtained the correct preview, copied an individual word, and cleared the cache. The displayed storage count fell to zero and the open PDF remained available. Phone tap handling uses PDF character ranges; this improves selection specificity but does not guarantee correct OCR for every scan or reading order for arbitrary tables/columns.
 
 A physical iPhone test run was attempted but could not launch while the device was locked. It was cancelled rather than counted as a pass. On-device touch-gesture usability and the physical-device integration run remain pending; simulator and Mac results above are verified.
+
+## Reliability and safety review (December 2026)
+
+Testing moved to GitHub Actions, which runs both suites on every push. The first run, on the unmodified 0.3.0 source, failed six assertions on macOS 15. The cause was in the tests: they released a `PDFDocument` while still using its page, and PDFKit then misreads the page. The app's own focused OCR had the same pattern and now keeps its document alive.
+
+Defects found and fixed, each with a synthetic regression test:
+
+- A page updated by OCR lost its annotations, form values, and links, and bookmarks were dropped for the whole document. All are now kept, at every rotation and with non-zero crop origins. Comment pop-ups are neither lost nor repeated.
+- Text in form fields and typed notes was invisible to OCR and could not be copied.
+- Pausing a retry on a finished document left no way to resume it. Retrying a page that had failed discarded its embedded text.
+- An OCR refresh turned off fit-to-window, and could cancel a search's jump to its first result.
+- Rebuilt page backgrounds were stored uncompressed. A page with extreme proportions could exceed usable raster sizes.
+- PDFs were read and rewritten on the main thread. Long documents now also show the visible page first.
+
+The Mac bundle now runs in the App Sandbox. A CI smoke test opens the synthetic sample in the signed bundle and confirms that recognized text is saved inside the container and that text saved by an unsandboxed build is removed.
+
+Not covered by this review: the private-document set was not rerun, no physical device was used, and dragging a PDF onto the sandboxed app, third-party stamp appearances, digital signatures, and real large documents still need a manual check.

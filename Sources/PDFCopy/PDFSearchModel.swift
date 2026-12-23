@@ -22,6 +22,8 @@ final class PDFSearchModel: ObservableObject {
     private var anchor: (page: Int, location: Int)?
     /// A new query has not scrolled to its first match yet, even if OCR restarted the search.
     private var needsNavigation = false
+    /// False while the current match was found by a later search that left the page where it was.
+    private var showedCurrent = false
     private let matchLimit: Int
 
     init(matchLimit: Int = 2000) { self.matchLimit = matchLimit }
@@ -49,7 +51,9 @@ final class PDFSearchModel: ObservableObject {
 
     func move(_ delta: Int) {
         guard !matches.isEmpty else { return }
-        currentIndex = (currentIndex + delta + matches.count) % matches.count
+        // The first step after late results goes to the match that is already counted as current.
+        if showedCurrent || delta < 0 { currentIndex = (currentIndex + delta + matches.count) % matches.count }
+        showedCurrent = true
         anchor = positions[currentIndex]
         highlight()
         view?.go(to: matches[currentIndex])
@@ -62,7 +66,7 @@ final class PDFSearchModel: ObservableObject {
     private func schedule(navigate: Bool) {
         task?.cancel()
         let token = UUID(); revision = token
-        if navigate { needsNavigation = true; anchor = nil }
+        if navigate { needsNavigation = true; anchor = nil; showedCurrent = false }
         clearMatches()
         view?.highlightedSelections = nil
         let needle = query.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -100,7 +104,7 @@ final class PDFSearchModel: ObservableObject {
             self.needsNavigation = false
             guard !hits.isEmpty else { return }
             self.anchor = self.positions[self.currentIndex]
-            if navigates { self.view?.go(to: self.matches[self.currentIndex]) }
+            if navigates { self.showedCurrent = true; self.view?.go(to: self.matches[self.currentIndex]) }
         }
     }
 

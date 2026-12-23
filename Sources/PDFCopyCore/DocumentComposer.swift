@@ -93,7 +93,7 @@ public actor DocumentComposer {
             }
         }
         // A malformed outline can repeat entries without end, so limit the total as well as the depth.
-        var remaining = 20_000
+        var remaining = 200_000
         func visit(_ outline: PDFOutline, depth: Int) {
             guard depth < 64, remaining > 0 else { return }
             remaining -= 1
