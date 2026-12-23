@@ -11,13 +11,16 @@ final class DocumentLifecycleTests: XCTestCase {
         private var calls = 0
         private let delay: TimeInterval
         private let failures: Set<Int>
-        init(delay: TimeInterval = 0, failures: Set<Int> = []) { self.delay = delay; self.failures = failures }
+        private let text: String?
+        init(delay: TimeInterval = 0, failures: Set<Int> = [], text: String? = "Recognized") {
+            self.delay = delay; self.failures = failures; self.text = text
+        }
         var count: Int { lock.withLock { calls } }
         func recognize(_ image: CGImage, pageSize: CGSize) throws -> [RecognizedRun] {
             let call = lock.withLock { calls += 1; return calls }
             Thread.sleep(forTimeInterval: delay)
             if failures.contains(call) { throw RecognitionError.renderingFailed }
-            return [RecognizedRun(text: "Recognized", bounds: CGRect(x: 40, y: 100, width: 120, height: 20))]
+            return text.map { [RecognizedRun(text: $0, bounds: CGRect(x: 40, y: 100, width: 120, height: 20))] } ?? []
         }
     }
     private var files: [URL] = []
@@ -136,6 +139,63 @@ final class DocumentLifecycleTests: XCTestCase {
         XCTAssertEqual(engine.count, 1)
         assertAllRecognizedOnce(view, pages: 4)
         try await waitForCompleteCopy(of: data, in: cache)
+    }
+
+    @MainActor func testProgressIsSavedWhenPagesNeedNoAddedText() async throws {
+        let url = try file(pages: 60), cache = cache(), data = try Data(contentsOf: url)
+        let (model, first) = await open(url, engine: ScriptedRecognizer(delay: 0.03, failures: [40], text: nil), cache: cache)
+        try await wait("Progress is saved during the pass") { model.processed >= 30 }
+        let early = try await savedEntry(of: data, in: cache)
+        guard case .partial(nil, let some) = early else { return XCTFail("\(String(describing: early))") }
+        XCTAssertGreaterThanOrEqual(some.count, 25)
+        try await wait("The pass ends") { !model.running }
+        withExtendedLifetime(first) {}
+        let deadline = Date().addingTimeInterval(5)
+        var count = 0
+        while count < 59, Date() < deadline {
+            if case .partial(nil, let pages) = await cache.lookup(source: data).entry { count = pages.count }
+            try await Task.sleep(nanoseconds: 20_000_000)
+        }
+        XCTAssertEqual(count, 59)
+        let engine = ScriptedRecognizer(text: nil)
+        let (reopened, view) = await open(url, engine: engine, cache: cache)
+        try await wait("Only the failed page is tried again") { reopened.readyPages.count == 60 }
+        withExtendedLifetime(view) {}
+        XCTAssertEqual(engine.count, 1)
+    }
+
+    @MainActor func testHoldingASelectionDoesNotPreventSaving() async throws {
+        let url = try file(pages: 12), cache = cache(), data = try Data(contentsOf: url)
+        let (model, view) = await open(url, engine: ScriptedRecognizer(delay: 0.05), cache: cache)
+        view.setCurrentSelection(try XCTUnwrap(view.document?.page(at: 0)?.selection(for: NSRange(location: 0, length: 8))), animate: false)
+        model.selectionChanged()
+        XCTAssertTrue(model.hasSelection)
+        try await waitForCompleteCopy(of: data, in: cache)
+        XCTAssertTrue(model.hasSelection)
+        XCTAssertFalse(model.waitingPages.isEmpty, "The page on screen has not changed under the selection")
+        withExtendedLifetime(view) {}
+    }
+
+    @MainActor func testFailedRetryKeepsTheCompleteCopy() async throws {
+        let url = try file(pages: 3), cache = cache(), data = try Data(contentsOf: url)
+        let (model, view) = await open(url, engine: ScriptedRecognizer(failures: [4]), cache: cache)
+        try await wait("All pages become ready") { model.readyPages.count == 3 && !model.running }
+        try await waitForCompleteCopy(of: data, in: cache)
+        model.retryPage()
+        try await wait("The retry fails") { !model.failedPages.isEmpty && !model.running }
+        model.suspend(); model.resume()
+        try await Task.sleep(nanoseconds: 300_000_000)
+        guard case .recognized = await cache.lookup(source: data).entry else { return XCTFail("The complete copy was replaced") }
+        withExtendedLifetime(view) {}
+    }
+
+    @MainActor private func savedEntry(of data: Data, in cache: OCRCache) async throws -> OCRCache.Entry? {
+        let deadline = Date().addingTimeInterval(5)
+        while Date() < deadline {
+            if let entry = await cache.lookup(source: data).entry { return entry }
+            try await Task.sleep(nanoseconds: 20_000_000)
+        }
+        return nil
     }
 
     @MainActor private func waitForCompleteCopy(of data: Data, in cache: OCRCache) async throws {

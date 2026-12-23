@@ -11,8 +11,9 @@ public actor OCRCache {
     public enum Entry: Sendable, Equatable {
         /// The PDF with recognized text added.
         case recognized(Data)
-        /// Recognized text for the listed pages only; the others still need a pass.
-        case partial(Data, pages: Set<Int>)
+        /// The listed pages are done; the others still need a pass. There is no PDF if
+        /// recognition has added nothing so far.
+        case partial(Data?, pages: Set<Int>)
         /// Recognition added nothing. No copy of the PDF is kept.
         case unchanged
 
@@ -21,8 +22,15 @@ public actor OCRCache {
             case .recognized(let data): return data
             case .partial(let data, let pages):
                 let list = pages.sorted().map(String.init).joined(separator: ",")
-                return OCRCache.partialMarker + Data((list + "\n").utf8) + data
+                return OCRCache.partialMarker + Data((list + "\n").utf8) + (data ?? Data())
             case .unchanged: return OCRCache.unchangedMarker
+            }
+        }
+        var pdf: Data? {
+            switch self {
+            case .recognized(let data): return data
+            case .partial(let data, _): return data
+            case .unchanged: return nil
             }
         }
         /// Nil if an unfinished copy does not say which pages it covers.
@@ -34,7 +42,8 @@ public actor OCRCache {
             let list = String(decoding: rest[..<end], as: UTF8.self).split(separator: ",")
             let pages = list.compactMap { Int($0) }
             guard !pages.isEmpty, pages.count == list.count else { return nil }
-            self = .partial(Data(rest[rest.index(after: end)...]), pages: Set(pages))
+            let data = Data(rest[rest.index(after: end)...])
+            self = .partial(data.isEmpty ? nil : data, pages: Set(pages))
         }
     }
     private static let unchangedMarker = Data("PDFCopy: nothing to add".utf8)
@@ -66,8 +75,9 @@ public actor OCRCache {
         return Lookup(key: key, epoch: epoch, entry: Entry(encoded: data))
     }
     public func store(_ entry: Entry, for lookup: Lookup) throws {
+        guard lookup.epoch == epoch, (entry.pdf?.count ?? 0) <= maxBytes else { return }
         let data = entry.encoded
-        guard lookup.epoch == epoch, data.count <= maxBytes else { return }
+        guard data.count <= maxBytes else { return }
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
                                                attributes: [.posixPermissions: 0o700])
         var folder = directory

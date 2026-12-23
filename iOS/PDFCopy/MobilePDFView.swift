@@ -37,7 +37,7 @@ struct MobilePDFView: UIViewRepresentable {
         init(model: DocumentModel) { self.model = model }
         func observe(_ view: PDFView) {
             pdf = view
-            let tap = UITapGestureRecognizer(target: self, action: #selector(selectWord))
+            let tap = UITapGestureRecognizer(target: self, action: #selector(tapped))
             tap.cancelsTouchesInView = false; tap.delegate = self
             view.addGestureRecognizer(tap); wordTap = tap
             NotificationCenter.default.addObserver(self, selector: #selector(pageChanged), name: .PDFViewPageChanged, object: view)
@@ -66,7 +66,7 @@ struct MobilePDFView: UIViewRepresentable {
         nonisolated func pdfViewWillClick(onLink sender: PDFView, with url: URL) {
             MainActor.assumeIsolated { model.openLink(url) }
         }
-        @objc private func selectWord(_ gesture: UITapGestureRecognizer) {
+        @objc private func tapped(_ gesture: UITapGestureRecognizer) {
             guard let view = pdf else { return }
             selectWord(at: gesture.location(in: view), in: view)
         }
