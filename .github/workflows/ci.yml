@@ -18,22 +18,16 @@ defaults:
     shell: bash
 
 jobs:
-  xmac:
-    strategy:
-      fail-fast: false
-      matrix:
-        part: [files, drag, large]
-    name: xmac-${{ matrix.part }}
+  xprobe:
     runs-on: macos-15
-    timeout-minutes: 25
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
         with:
           persist-credentials: false
       - run: |
-          (brew install -q cliclick >/dev/null 2>&1; python3 -m venv v; v/bin/pip -q install reportlab pikepdf pillow pyhanko) &
-          bash scripts/build-app.sh >/dev/null; wait
-          swift scripts/make-sample.swift; v/bin/python ci-explore/gen.py dist/fx 300; bash ci-explore/mac.sh ${{ matrix.part }}
+          python3 -m venv v; v/bin/pip -q install reportlab pikepdf pillow pyhanko; v/bin/python ci-explore/gen.py fx 1
+          swiftc ci-explore/probe/main.swift -o probe && ./probe "$PWD/fx/thirdparty.pdf"
   xios:
     runs-on: macos-15
     timeout-minutes: 25

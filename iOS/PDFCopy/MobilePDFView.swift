@@ -78,7 +78,10 @@ struct MobilePDFView: UIViewRepresentable {
             Task { @MainActor [weak self, weak view] in
                 await Task.yield()
                 guard let self, let view, view.document === page.document else { return }
-                view.setCurrentSelection(selection, animate: false)
+                let probe = ProcessInfo.processInfo.environment["PROBE"] ?? ""
+                if probe == "first" { print("PROBE became", view.becomeFirstResponder()) }
+                view.setCurrentSelection(selection, animate: probe == "animate")
+                if probe == "highlight" { let mark = selection.copy() as! PDFSelection; mark.color = .systemBlue.withAlphaComponent(0.3); view.highlightedSelections = [mark] }
                 self.model.selectionChanged()
             }
         }
