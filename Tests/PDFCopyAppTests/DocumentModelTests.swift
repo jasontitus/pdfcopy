@@ -31,7 +31,7 @@ final class DocumentModelTests: XCTestCase {
         let model = DocumentModel(cache: nil)
         let view = PDFView(frame: NSRect(x: 0, y: 0, width: 800, height: 600))
         model.pdfView = view
-        model.open(url)
+        await model.load(url)
         view.document = model.document
         let originalDocument = model.document
         let deadline = Date().addingTimeInterval(20)
@@ -91,7 +91,7 @@ final class DocumentModelTests: XCTestCase {
         let view = CountingPDFView(frame: NSRect(x: 0, y: 0, width: 800, height: 600))
         view.displayMode = .singlePageContinuous
         model.pdfView = view
-        model.open(url)
+        await model.load(url)
         view.document = model.document
         view.scaleFactor = 1.2
         view.layoutDocumentView()

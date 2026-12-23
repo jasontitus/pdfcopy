@@ -10,8 +10,12 @@ permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ci-${{ github.ref }}
   cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
 
 jobs:
   mac:
@@ -28,6 +32,8 @@ jobs:
         run: swift test
       - name: Build app bundle
         run: bash scripts/build-app.sh
+      - name: Open a scanned PDF in the built app
+        run: bash scripts/smoke-test.sh
 
   ios:
     name: iOS simulator tests

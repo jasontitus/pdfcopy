@@ -70,4 +70,33 @@ final class PDFSearchTests: XCTestCase {
         XCTAssertTrue(search.matches.isEmpty)
         XCTAssertEqual(search.query, "")
     }
+
+    @MainActor func testNewResultsKeepTheCurrentMatchAndAnUnfinishedSearchStillNavigates() async throws {
+        let original = try document(["Nothing", "Second word", "Third word"])
+        let refreshed = try document(["First word", "Second word", "Third word"])
+        let view = PDFView(frame: CGRect(x: 0, y: 0, width: 400, height: 600)); view.document = original
+        let search = PDFSearchModel(); search.attach(document: original, view: view)
+        search.query = "word"; try await wait(search)
+        search.move(1)
+        XCTAssertTrue(search.matches[search.currentIndex].pages.first === original.page(at: 2))
+        view.document = refreshed; search.attach(document: refreshed, view: view); try await wait(search)
+        XCTAssertEqual(search.countLabel, "3 of 3", "An earlier new match must not move the current one")
+
+        let other = PDFView(frame: CGRect(x: 0, y: 0, width: 400, height: 600)); other.document = original
+        let interrupted = PDFSearchModel(); interrupted.attach(document: original, view: other)
+        interrupted.query = "third"
+        other.document = refreshed; interrupted.attach(document: refreshed, view: other)
+        try await wait(interrupted)
+        XCTAssertTrue(other.currentPage === refreshed.page(at: 2), "OCR restarting a search must not cancel the jump to its result")
+    }
+
+    @MainActor func testSearchStartsAtTheVisiblePageAndLimitsCommonQueries() async throws {
+        let document = try document(["e e e", "e e e", "e e e"])
+        let view = PDFView(frame: CGRect(x: 0, y: 0, width: 400, height: 600)); view.document = document
+        view.layoutDocumentView(); view.go(to: try XCTUnwrap(document.page(at: 1)))
+        let search = PDFSearchModel(matchLimit: 5); search.attach(document: document, view: view)
+        search.query = "e"; try await wait(search)
+        XCTAssertEqual(search.matches.count, 5)
+        XCTAssertEqual(search.countLabel, "4 of 5+")
+    }
 }

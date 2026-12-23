@@ -8,10 +8,11 @@ struct PDFCopyApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) var delegate
     @StateObject private var model = DocumentModel()
     var body: some Scene {
-        WindowGroup {
+        // One document model means one window. A WindowGroup would open more windows sharing it.
+        Window("PDFCopy", id: "main") {
             ContentView(model: model)
                 .frame(minWidth: 680, minHeight: 480)
-                .onAppear { delegate.model = model }
+                .onAppear { delegate.model = model; model.pruneCache() }
                 .onOpenURL { model.open($0) }
         }
         .defaultSize(width: 1040, height: 820)
@@ -23,6 +24,17 @@ struct PDFCopyApp: App {
             }
             CommandGroup(replacing: .newItem) {
                 Button("Open PDF…") { model.chooseFile() }.keyboardShortcut("o")
+            }
+            CommandGroup(before: .toolbar) {
+                Group {
+                    Button("Zoom In") { model.pdfView?.zoomIn(nil) }.keyboardShortcut("+")
+                    Button("Zoom Out") { model.pdfView?.zoomOut(nil) }.keyboardShortcut("-")
+                    Button("Zoom to Fit") { model.pdfView?.autoScales = true }.keyboardShortcut("0")
+                    Divider()
+                    Button("Previous Page") { model.movePage(-1) }.keyboardShortcut(.upArrow, modifiers: [.command, .option])
+                    Button("Next Page") { model.movePage(1) }.keyboardShortcut(.downArrow, modifiers: [.command, .option])
+                    Divider()
+                }.disabled(model.document == nil || model.needsPassword)
             }
         }
     }
@@ -87,12 +99,13 @@ struct ContentView: View {
             Divider()
             HStack(spacing: 10) {
                 Image(systemName: "lock.shield").foregroundStyle(.secondary)
-                Text(model.status).font(.caption).lineLimit(1)
+                Text(model.statusText).font(.caption).lineLimit(1).accessibilityIdentifier("status")
                 Spacer()
+                if model.opening { ProgressView().controlSize(.small) }
                 if model.running {
                     ProgressView(value: Double(model.processed), total: Double(max(1, model.pageCount))).frame(width: 90)
                     Button("Pause") { model.toggleProcessing() }.font(.caption)
-                } else if model.processed < model.pageCount, !model.openingCache, !model.needsPassword, model.document?.allowsCopying == true {
+                } else if model.canResume {
                     Button("Resume") { model.toggleProcessing() }.font(.caption)
                 }
             }.padding(.horizontal, 14).padding(.vertical, 10)
@@ -104,17 +117,17 @@ struct ContentView: View {
             ToolbarItemGroup(placement: .navigation) {
                 Button { model.chooseFile() } label: { Label("Open PDF", systemImage: "folder") }
                 if model.pageCount > 0, !model.needsPassword {
-                    Button { model.movePage(-1) } label: { Image(systemName: "chevron.left") }.disabled(model.currentPage == 0).help("Previous page")
+                    Button { model.movePage(-1) } label: { Label("Previous page", systemImage: "chevron.left") }.disabled(model.currentPage == 0).help("Previous page")
                     Text("\(model.currentPage + 1) / \(model.pageCount)").monospacedDigit()
-                    Button { model.movePage(1) } label: { Image(systemName: "chevron.right") }.disabled(model.currentPage >= model.pageCount - 1).help("Next page")
+                    Button { model.movePage(1) } label: { Label("Next page", systemImage: "chevron.right") }.disabled(model.currentPage >= model.pageCount - 1).help("Next page")
                 }
             }
             ToolbarItemGroup {
                 Button { model.showsCacheSettings = true } label: { Label("Saved text", systemImage: "internaldrive") }
                 if model.document != nil, !model.needsPassword {
                     Button { model.showSearch() } label: { Label("Search", systemImage: "magnifyingglass") }
-                    Button { model.pdfView?.zoomOut(nil) } label: { Image(systemName: "minus.magnifyingglass") }.help("Zoom out")
-                    Button { model.pdfView?.zoomIn(nil) } label: { Image(systemName: "plus.magnifyingglass") }.help("Zoom in")
+                    Button { model.pdfView?.zoomOut(nil) } label: { Label("Zoom out", systemImage: "minus.magnifyingglass") }.help("Zoom out")
+                    Button { model.pdfView?.zoomIn(nil) } label: { Label("Zoom in", systemImage: "plus.magnifyingglass") }.help("Zoom in")
                     Button("Fit") { model.pdfView?.autoScales = true }.help("Fit page to window")
                     Menu("Recognize") {
                         Button("Recognize Area…") { model.beginRegionSelection() }
@@ -154,14 +167,16 @@ struct NativePDFView: NSViewRepresentable {
         model.attach(view)
         model.search.attach(document: model.document, view: view)
         context.coordinator.observe(view)
+        view.delegate = context.coordinator
         return view
     }
     func updateNSView(_ view: PDFView, context: Context) {
         if view.document !== model.document { view.document = model.document; view.autoScales = true }
         model.search.attach(document: model.document, view: view)
         context.coordinator.observeScrolling(in: view)
+        view.lockVisibleFormFields()
     }
-    @MainActor final class Coordinator: NSObject {
+    @MainActor final class Coordinator: NSObject, PDFViewDelegate {
         let model: DocumentModel
         var observers: [NSObjectProtocol] = []
         private weak var observedScrollView: NSScrollView?
@@ -178,7 +193,11 @@ struct NativePDFView: NSViewRepresentable {
             observers.append(NotificationCenter.default.addObserver(forName: .PDFViewSelectionChanged, object: view, queue: .main) { [weak self] _ in
                 Task { @MainActor in self?.model.selectionChanged() }
             })
+            observers.append(NotificationCenter.default.addObserver(forName: .PDFViewVisiblePagesChanged, object: view, queue: .main) { [weak view] _ in
+                Task { @MainActor in view?.lockVisibleFormFields() }
+            })
         }
+        func pdfViewWillClick(onLink sender: PDFView, with url: URL) { model.openLink(url) }
         func observeScrolling(in view: PDFView) {
             guard let scroll = view.documentView?.enclosingScrollView, observedScrollView !== scroll else { return }
             let center = NotificationCenter.default

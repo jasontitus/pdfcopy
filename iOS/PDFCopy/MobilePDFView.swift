@@ -2,17 +2,6 @@ import SwiftUI
 import PDFKit
 import PDFCopyCore
 
-extension PDFView {
-    var contentScrollView: UIScrollView? {
-        var ancestor = documentView?.superview
-        while let current = ancestor, current !== self {
-            if let scroll = current as? UIScrollView { return scroll }
-            ancestor = current.superview
-        }
-        return nil
-    }
-}
-
 struct MobilePDFView: UIViewRepresentable {
     @ObservedObject var model: DocumentModel
     func makeCoordinator() -> Coordinator { Coordinator(model: model) }
@@ -27,16 +16,18 @@ struct MobilePDFView: UIViewRepresentable {
         model.attach(view)
         model.search.attach(document: model.document, view: view)
         context.coordinator.observe(view)
+        view.delegate = context.coordinator
         return view
     }
     func updateUIView(_ view: PDFView, context: Context) {
         if view.document !== model.document { view.document = model.document; view.autoScales = true }
         model.search.attach(document: model.document, view: view)
         context.coordinator.observeScrolling(view)
+        view.lockVisibleFormFields()
     }
     static func dismantleUIView(_ view: PDFView, coordinator: Coordinator) { coordinator.stop() }
 
-    @MainActor final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+    @MainActor final class Coordinator: NSObject, UIGestureRecognizerDelegate, PDFViewDelegate {
         let model: DocumentModel
         private var offsets: NSKeyValueObservation?
         private var zoom: NSKeyValueObservation?
@@ -51,6 +42,7 @@ struct MobilePDFView: UIViewRepresentable {
             view.addGestureRecognizer(tap); wordTap = tap
             NotificationCenter.default.addObserver(self, selector: #selector(pageChanged), name: .PDFViewPageChanged, object: view)
             NotificationCenter.default.addObserver(self, selector: #selector(selectionChanged), name: .PDFViewSelectionChanged, object: view)
+            NotificationCenter.default.addObserver(self, selector: #selector(visiblePagesChanged), name: .PDFViewVisiblePagesChanged, object: view)
             observeScrolling(view)
         }
         func observeScrolling(_ view: PDFView) {
@@ -70,12 +62,15 @@ struct MobilePDFView: UIViewRepresentable {
             if index != NSNotFound { model.currentPage = index }
         }
         @objc private func selectionChanged(_ notification: Notification) { model.selectionChanged() }
+        @objc private func visiblePagesChanged(_ notification: Notification) { pdf?.lockVisibleFormFields() }
+        func pdfViewWillClick(onLink sender: PDFView, with url: URL) { model.openLink(url) }
         @objc private func selectWord(_ gesture: UITapGestureRecognizer) {
             guard let view = pdf, !model.selectingRegion, view.document?.allowsCopying == true else { return }
             let location = gesture.location(in: view)
             guard let page = view.page(for: location, nearest: false) else { return }
             let point = view.convert(location, to: page)
-            if page.annotations.contains(where: { $0.bounds.contains(point) }) { return }
+            // Only links use the tap. Text under a highlight or in a form field can be selected.
+            if page.annotations.contains(where: { $0.type == "Link" && $0.bounds.contains(point) }) { return }
             guard let selection = PreciseTextSelection.word(on: page, at: point, tolerance: 5 / max(view.scaleFactor, 0.1)) else { return }
             // Let PDFKit finish its single-tap handling before setting the exact range.
             Task { @MainActor [weak self, weak view] in

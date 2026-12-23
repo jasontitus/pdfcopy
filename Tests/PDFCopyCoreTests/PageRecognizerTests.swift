@@ -81,13 +81,17 @@ final class PageRecognizerTests: XCTestCase {
             // Serialize to commit PDFKit crop/rotation changes to the CGPDFPage.
             let doc = PDFDocument(); doc.insert(page, at: 0)
             let reread = try XCTUnwrap(PDFDocument(data: XCTUnwrap(doc.dataRepresentation()))?.page(at: 0))
-            let (bounds, _) = try PageRecognizer.geometry(for: reread)
+            let (bounds, transform) = try PageRecognizer.geometry(for: reread)
             XCTAssertEqual(bounds.width, angle % 180 == 0 ? 550 : 720)
             let box = CGRect(x: 80, y: 200, width: 90, height: 24)
             let result = try PageRecognizer.process(reread, engine: FixedRecognizer(runs: [.init(text: "Rotated", bounds: box)]))
             let output = try XCTUnwrap(PDFDocument(data: XCTUnwrap(result.pdfData))?.page(at: 0))
-            XCTAssertEqual(output.selectionForWord(at: CGPoint(x: box.midX, y: box.midY))?.string, "Rotated")
-            XCTAssertEqual(output.bounds(for: .mediaBox).size, bounds.size)
+            // The page keeps its own coordinate system; the box above is in displayed coordinates.
+            let center = CGPoint(x: box.midX, y: box.midY).applying(transform.inverted())
+            XCTAssertEqual(output.selectionForWord(at: center)?.string, "Rotated", "rotation \(angle)")
+            XCTAssertEqual(output.bounds(for: .mediaBox), reread.bounds(for: .mediaBox))
+            XCTAssertEqual(output.bounds(for: .cropBox), reread.bounds(for: .cropBox))
+            XCTAssertEqual(output.rotation, angle)
         }
     }
 

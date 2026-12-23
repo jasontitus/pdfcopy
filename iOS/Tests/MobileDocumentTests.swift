@@ -20,7 +20,7 @@ final class MobileDocumentTests: XCTestCase {
         let view = PDFView(frame: CGRect(x: 0, y: 0, width: 390, height: 650))
         view.displayMode = .singlePageContinuous
         model.pdfView = view
-        model.open(url)
+        await model.load(url)
         view.document = model.document
         view.scaleFactor = 0.7; view.layoutDocumentView()
         let coordinator = MobilePDFView.Coordinator(model: model); coordinator.observe(view)
@@ -54,5 +54,24 @@ final class MobileDocumentTests: XCTestCase {
         XCTAssertTrue(model.hasSelection)
         XCTAssertEqual(UIPasteboard.general.string?.lowercased(), "scanned")
         coordinator.stop()
+    }
+
+    @MainActor func testInboxCopyIsRemovedButUserFilesAreNot() async throws {
+        let documents = try XCTUnwrap(FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first)
+        let inbox = documents.appendingPathComponent("Inbox")
+        try FileManager.default.createDirectory(at: inbox, withIntermediateDirectories: true)
+        let source = PDFDocument(); source.insert(PDFPage(), at: 0)
+        let data = try XCTUnwrap(source.dataRepresentation()), name = "\(UUID()).pdf"
+        let copied = inbox.appendingPathComponent(name), kept = documents.appendingPathComponent(name)
+        try data.write(to: copied); try data.write(to: kept)
+        defer { try? FileManager.default.removeItem(at: kept); try? FileManager.default.removeItem(at: copied) }
+        let unreadable = inbox.appendingPathComponent("bad-\(name)"); try Data("no".utf8).write(to: unreadable)
+        defer { try? FileManager.default.removeItem(at: unreadable) }
+        let model = DocumentModel(cache: nil)
+        for url in [copied, kept, unreadable] { await model.load(url) }
+        XCTAssertEqual(model.pageCount, 1)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: copied.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: kept.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: unreadable.path), "Keep a file that could not be opened")
     }
 }

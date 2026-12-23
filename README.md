@@ -19,9 +19,9 @@ Or open `Package.swift` in Xcode and run the PDFCopy executable scheme. `swift r
 
 Open or drop a PDF. Existing text is selectable immediately. OCR adds selectable text to scans and image regions in the background, starting with the visible page. Double-click a word, drag a selection, then press Command-C or use the Copy button. Use **Recognize Again** on a page whose embedded text copies incorrectly. Recognition never overwrites your PDF. Completed recognition is remembered in a bounded local cache for fast reopening; you can disable or clear it in Saved Text Settings.
 
-The local app bundle is ad-hoc signed for development, not notarized for distribution. It contains no third-party dependencies or network code. Text copied to the system clipboard is handled by macOS and the user's clipboard settings.
+The local app bundle is ad-hoc signed for development, not notarized for distribution. It contains no third-party dependencies or network code. It runs in the macOS App Sandbox with read-only access to the PDFs you open, and with no network permission. Text copied to the system clipboard is handled by macOS and the user's clipboard settings. Clicking a web, email, or phone link in a PDF opens it in the default app; other link types are refused.
 
-OCR display updates are batched and wait until scrolling and text selection have stopped. Short documents refresh once after recognition; longer documents schedule updates after eight ready pages. The viewport and zoom are preserved during each refresh.
+OCR display updates are batched and wait until scrolling and text selection have stopped. Short documents refresh once after recognition. In longer documents the page you are reading updates as soon as it is ready, and the rest follow in growing batches. The viewport and zoom are preserved during each refresh. Links, bookmarks, annotations, and form values are kept, and visible form values and typed notes are recognized like other text. Form fields are read-only because PDFCopy cannot save changes.
 
 This is an early prototype for Mac, iPhone, and iPad. Read the [privacy notes](PRIVACY.md), [roadmap](PLAN.md), and [known limitations](VALIDATION.md) before testing important documents.
 
@@ -32,6 +32,8 @@ This is an early prototype for Mac, iPhone, and iPad. Read the [privacy notes](P
 3. In Finder, open the project's `dist` folder and drag **PDFCopy.app** into **Applications**. If updating, replace the previous copy when prompted.
 4. Launch **PDFCopy** from Applications or Spotlight. Open a PDF with **Command-O**, select text, and press **Command-C** to copy it.
 
+macOS ties an app's sandbox to its signature, and an ad-hoc signature changes with every build. After an update, macOS may ask you to confirm that you want to open the new version. To avoid that, sign with your own certificate: `SIGN_IDENTITY="Apple Development: …" bash scripts/build-app.sh`.
+
 The bundle includes its app icon and runs on macOS 14 or later. The build script produces a local, ad-hoc-signed app for the build machine's architecture; this is not a notarized download or a universal Mac release. Future updates currently require rebuilding and replacing the app.
 
 The icon's source artwork and generation prompt are described in [Assets/README.md](Assets/README.md). The build generates all macOS icon sizes automatically with the system's `sips` and `iconutil` tools.
@@ -41,11 +43,11 @@ The icon's source artwork and generation prompt are described in [Assets/README.
 - **Page readiness:** the banner above the PDF shows whether the visible page is ready, recognizing, or waiting to apply improved text. Choose **Use improved text** to clear the current selection and apply pending OCR safely.
 - **Precise word selection on iPhone/iPad:** tap a word to select its explicit character range instead of relying on PDFKit's broader word/phrase selection. Hold and drag remains available for larger selections. The footer previews selected text beside Copy.
 - **Focused OCR:** choose **Recognize Area…** from Recognize (Mac) or More (iOS), then drag around text inside one page. **Recognize Selection** uses the current single-page selection. A higher-resolution, on-device OCR pass opens a read-only text preview with Copy All and individual word buttons. It does not rewrite the PDF or save that region result in the cache.
-- **Saved text:** use the drive icon on Mac or **More → Saved Text Settings** on iOS. Completed OCR copies are stored only on this device, keyed by PDF contents and engine/OS version. The cache is limited to 256 MB / 20 files, expires entries after 30 days without access, and is excluded from backups. iOS files use complete file protection; local files use owner-only permissions. Password-protected PDFs are never cached. Disabling caching clears existing saved copies; clearing also blocks in-flight work from recreating them during the current open session. Originals stay unchanged.
+- **Saved text:** use the drive icon on Mac or **More → Saved Text Settings** on iOS. Completed OCR copies are stored only on this device, keyed by PDF contents and engine/OS version. If a PDF needed no recognition, only that fact is stored, not a copy. The cache is limited to 256 MB / 20 files, expires entries after 30 days without access, and is excluded from backups. iOS files use complete file protection; local files use owner-only permissions. Password-protected PDFs are never cached. Disabling caching clears existing saved copies; clearing also blocks in-flight work from recreating them during the current open session. Originals stay unchanged.
 
 ## Search
 
-On Mac, press **Command-F** or click Search. Type a word or phrase to highlight matches, then use the arrows, **Command-G**, or **Shift-Command-G** to navigate. On iPhone/iPad, tap the magnifying glass. Search ignores case and accents and updates as OCR finishes. It searches text within each page; phrases spanning page breaks and text split by layout/line breaks may not match. Search highlights do not change the text selected for copying or create PDF annotations.
+On Mac, press **Command-F** or click Search. Type a word or phrase to highlight matches, then use the arrows, **Command-G**, or **Shift-Command-G** to navigate. On iPhone/iPad, tap the magnifying glass. Search starts at the page you are reading, ignores case and accents, matches phrases that wrap onto the next line, and updates as OCR finishes. It searches within each page, so phrases spanning page breaks do not match, and it lists at most 2,000 matches. Search highlights do not change the text selected for copying or create PDF annotations.
 
 ## Install on iPhone or iPad
 
@@ -57,7 +59,7 @@ Requires iOS/iPadOS 17+ and Xcode with the iOS SDK.
 4. Click **Run**. Once installed, open PDFCopy and tap the folder to choose a PDF from Files. You can also use a PDF's Share menu and choose PDFCopy when offered.
 5. Tap a word to select it precisely, or touch and hold and adjust the selection handles to select more, then use **Copy**. Pinch to zoom; tap Search to find text.
 
-This is a development install, not an App Store or TestFlight release. Real-device signing requires your Apple development account; simulator builds do not. Recognition pauses when the app enters the background and resumes when it becomes active. A Files provider may download the original PDF (for example from iCloud); OCR and search themselves run locally.
+This is a development install, not an App Store or TestFlight release. Real-device signing requires your Apple development account; simulator builds do not. Recognition pauses when the app enters the background and resumes when it becomes active. If you use “Copy to PDFCopy” from a Share menu, iOS makes a duplicate for the app; PDFCopy deletes that duplicate once the PDF is open. A Files provider may download the original PDF (for example from iCloud); OCR and search themselves run locally.
 
 For a simulator build from Terminal:
 
@@ -96,10 +98,12 @@ swift test --disable-sandbox
 
 Tests exercise actual Vision OCR on generated scans, mixed native/scanned content, duplicate suppression, invisible-text selection, unchanged page appearance, rotated/cropped geometry, and forced text replacement. An app-level regression test covers background OCR, live document refresh, deferred updates during selection, and accessibility traversal. See [PLAN.md](PLAN.md) for scope, later phases, and remaining release validation.
 
+GitHub Actions runs the Mac and iOS suites on every push. It also runs `scripts/smoke-test.sh`, which opens the synthetic sample in the built, sandboxed app and checks the saved text. That script clears PDFCopy's saved text, so run it locally only if you do not mind losing it.
+
 ## Structure
 
-- `PDFCopyCore`: render/recognize/compose pipeline and replaceable `TextRecognizer` interface.
-- `PDFCopy`: Mac interface plus shared document scheduling and search.
+- `PDFCopyCore`: render/recognize/compose pipeline, saved-text cache, text matching, and replaceable `TextRecognizer` interface. `PageRecognizer` produces a single recognized page; `DocumentComposer` puts such pages into a document.
+- `PDFCopy`: Mac interface plus shared document scheduling (`DocumentModel`), background workers, and search.
 - `iOS/PDFCopy`: iPhone/iPad interface, Files picker, native PDF view, and icon.
 - `PDFCopy.xcodeproj`: iOS app and tests; generated from `project.yml` using XcodeGen.
 - `Tests`: generated PDF fixtures and OCR/selection integration tests.

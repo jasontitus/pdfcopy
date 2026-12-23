@@ -7,16 +7,9 @@ public enum RegionRecognizer {
                                  engine: any TextRecognizer = VisionTextRecognizer()) throws -> [RecognizedRun] {
         let (bounds, transform) = try PageRecognizer.geometry(for: page)
         let crop = region.standardized.applying(transform).intersection(bounds)
-        guard !crop.isNull, crop.width >= 1, crop.height >= 1, let ref = page.pageRef else { throw RecognitionError.invalidPage }
-        let scale = min(max(6, 1600 / max(crop.width, crop.height)), sqrt(8_000_000 / (crop.width * crop.height)))
-        let width = max(1, Int(ceil(crop.width * scale))), height = max(1, Int(ceil(crop.height * scale)))
-        guard let bitmap = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
-            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { throw RecognitionError.renderingFailed }
-        bitmap.setFillColor(CGColor(gray: 1, alpha: 1)); bitmap.fill(CGRect(x: 0, y: 0, width: width, height: height))
-        bitmap.scaleBy(x: CGFloat(width) / crop.width, y: CGFloat(height) / crop.height)
-        bitmap.translateBy(x: -crop.minX, y: -crop.minY)
-        bitmap.concatenate(transform); bitmap.drawPDFPage(ref)
-        guard let image = bitmap.makeImage() else { throw RecognitionError.renderingFailed }
+        guard !crop.isNull, crop.width >= 1, crop.height >= 1 else { throw RecognitionError.invalidPage }
+        let image = try PageRenderer.render(page, region: crop, transform: transform, minimumScale: 6,
+                                            pixelBudget: 8_000_000, includesAnnotations: page.hasVisibleAnnotations)
         try Task.checkCancellation()
         let runs = try engine.recognize(image, pageSize: crop.size)
         try Task.checkCancellation()

@@ -23,7 +23,9 @@ targets:
     sources:
       - iOS/PDFCopy
       - Sources/PDFCopy/DocumentModel.swift
+      - Sources/PDFCopy/DocumentWorkers.swift
       - Sources/PDFCopy/PDFSearchModel.swift
+      - Sources/PDFCopy/PDFViewSupport.swift
       - Sources/PDFCopy/ReadingTools.swift
     dependencies:
       - target: PDFCopyCore
@@ -55,7 +57,7 @@ targets:
   PDFCopyIOSTests:
     type: bundle.unit-test
     platform: iOS
-    sources: [iOS/Tests, Tests/PDFCopyAppTests/PDFSearchTests.swift, Tests/PDFCopyCoreTests/ScanTextLayerTests.swift, Tests/PDFCopyCoreTests/OCRCacheTests.swift, Tests/PDFCopyCoreTests/ReadingToolsTests.swift, Tests/PDFCopyAppTests/CacheIntegrationTests.swift]
+    sources: [iOS/Tests, Tests/PDFCopyAppTests/PDFSearchTests.swift, Tests/PDFCopyCoreTests/ScanTextLayerTests.swift, Tests/PDFCopyCoreTests/OCRCacheTests.swift, Tests/PDFCopyCoreTests/ReadingToolsTests.swift, Tests/PDFCopyAppTests/CacheIntegrationTests.swift, Tests/PDFCopyCoreTests/DocumentComposerTests.swift, Tests/PDFCopyCoreTests/TextMatcherTests.swift, Tests/PDFCopyAppTests/DocumentLifecycleTests.swift]
     dependencies:
       - target: PDFCopyIOS
     settings:

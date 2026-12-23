@@ -1,5 +1,6 @@
 import SwiftUI
 import PDFKit
+import PDFCopyCore
 
 /// Search highlights are independent of the copy selection, so OCR can keep progressing.
 @MainActor
@@ -9,15 +10,26 @@ final class PDFSearchModel: ObservableObject {
     @Published private(set) var matches: [PDFSelection] = []
     @Published private(set) var currentIndex = -1
     @Published private(set) var searching = false
+    /// The search stopped early because the query is too common to list every match.
+    @Published private(set) var limited = false
     private weak var document: PDFDocument?
     private weak var view: PDFView?
     private var task: Task<Void, Never>?
     private var revision = UUID()
+    /// Where each match starts, in the same order as `matches`.
+    private var positions: [(page: Int, location: Int)] = []
+    /// The current match's position. New OCR text can add matches before it.
+    private var anchor: (page: Int, location: Int)?
+    /// A new query has not scrolled to its first match yet, even if OCR restarted the search.
+    private var needsNavigation = false
+    private let matchLimit: Int
+
+    init(matchLimit: Int = 2000) { self.matchLimit = matchLimit }
 
     var countLabel: String {
         if searching { return "Searching…" }
         if query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return "" }
-        return matches.isEmpty ? "No matches" : "\(currentIndex + 1) of \(matches.count)"
+        return matches.isEmpty ? "No matches" : "\(currentIndex + 1) of \(matches.count)\(limited ? "+" : "")"
     }
 
     func attach(document: PDFDocument?, view: PDFView) {
@@ -30,7 +42,7 @@ final class PDFSearchModel: ObservableObject {
     func reset() {
         task?.cancel(); revision = UUID()
         query = ""
-        matches = []; currentIndex = -1; searching = false
+        clearMatches(); searching = false; anchor = nil; needsNavigation = false
         view?.highlightedSelections = nil
         document = nil
     }
@@ -38,44 +50,52 @@ final class PDFSearchModel: ObservableObject {
     func move(_ delta: Int) {
         guard !matches.isEmpty else { return }
         currentIndex = (currentIndex + delta + matches.count) % matches.count
+        anchor = positions[currentIndex]
         highlight()
         view?.go(to: matches[currentIndex])
+    }
+
+    private func clearMatches() {
+        matches = []; positions = []; currentIndex = -1; limited = false
     }
 
     private func schedule(navigate: Bool) {
         task?.cancel()
         let token = UUID(); revision = token
-        let oldIndex = currentIndex
-        matches = []; currentIndex = -1
+        if navigate { needsNavigation = true; anchor = nil }
+        clearMatches()
         view?.highlightedSelections = nil
         let needle = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !needle.isEmpty, let document, !document.isLocked else { searching = false; return }
+        let limit = matchLimit
         searching = true
         task = Task { [weak self, document] in
             do { try await Task.sleep(nanoseconds: 180_000_000) } catch { return }
-            var found: [PDFSelection] = []
+            var found: [PDFSelection] = [], starts: [(page: Int, location: Int)] = []
             for index in 0..<document.pageCount {
                 guard !Task.isCancelled else { return }
+                guard found.count < limit else { break }
                 if let page = document.page(at: index), let string = page.string {
-                    let text = string as NSString
-                    var offset = 0
-                    while offset < text.length {
-                        let range = text.range(of: needle, options: [.caseInsensitive, .diacriticInsensitive],
-                                               range: NSRange(location: offset, length: text.length - offset))
-                        guard range.location != NSNotFound, range.length > 0 else { break }
-                        if let selection = page.selection(for: range) { found.append(selection) }
-                        offset = NSMaxRange(range)
+                    for range in TextMatcher.ranges(of: needle, in: string, limit: limit - found.count) {
+                        guard let selection = page.selection(for: range) else { continue }
+                        found.append(selection); starts.append((index, range.location))
                     }
                 }
                 // Keep scrolling, typing, and cancellation responsive between pages.
                 await Task.yield()
             }
             guard let self, !Task.isCancelled, self.revision == token, self.document === document else { return }
-            self.matches = found
-            self.currentIndex = found.isEmpty ? -1 : (navigate ? 0 : min(max(0, oldIndex), found.count - 1))
+            self.matches = found; self.positions = starts
+            self.limited = found.count >= limit
+            // Stay on the same match, or begin a new search at the page being read.
+            let visiblePage = self.view?.currentPage.map { document.index(for: $0) } ?? 0
+            let start = self.anchor ?? (visiblePage == NSNotFound ? 0 : visiblePage, 0)
+            self.currentIndex = found.isEmpty ? -1 : starts.firstIndex { ($0.page, $0.location) >= start } ?? 0
             self.searching = false
             self.highlight()
-            if navigate, let first = found.first { self.view?.go(to: first) }
+            guard !found.isEmpty else { return }
+            self.anchor = starts[self.currentIndex]
+            if self.needsNavigation { self.needsNavigation = false; self.view?.go(to: found[self.currentIndex]) }
         }
     }
 

@@ -19,6 +19,7 @@ public protocol TextRecognizer {
 }
 
 public struct VisionTextRecognizer: TextRecognizer {
+    private static let word = try! NSRegularExpression(pattern: "\\S+")
     public init() {}
     public func recognize(_ image: CGImage, pageSize: CGSize) throws -> [RecognizedRun] {
         let request = VNRecognizeTextRequest()
@@ -32,8 +33,7 @@ public struct VisionTextRecognizer: TextRecognizer {
             let string = candidate.string
             // Keep punctuation with its word so copying preserves what was recognized.
             var runs: [RecognizedRun] = []
-            let regex = try! NSRegularExpression(pattern: "\\S+")
-            for match in regex.matches(in: string, range: NSRange(string.startIndex..., in: string)) {
+            for match in Self.word.matches(in: string, range: NSRange(string.startIndex..., in: string)) {
                 guard let range = Range(match.range, in: string),
                       let box = try? candidate.boundingBox(for: range) else { continue }
                 let normalized = box.boundingBox
@@ -59,6 +59,8 @@ public enum RecognitionError: LocalizedError {
 }
 
 public struct PageRecognitionResult {
+    /// A one-page PDF with the source page's boxes and rotation but without its annotations,
+    /// or nil when there was nothing to add. `DocumentComposer` puts it into a document.
     public let pdfData: Data?
     public let addedWordCount: Int
 }
@@ -71,7 +73,7 @@ public enum PageRecognizer {
         let quarterTurn = abs(ref.rotationAngle % 180) == 90
         let bounds = CGRect(origin: .zero, size: quarterTurn
             ? CGSize(width: crop.height, height: crop.width) : crop.size)
-        guard bounds.width > 0, bounds.height > 0 else { throw RecognitionError.invalidPage }
+        guard bounds.width > 0, bounds.height > 0, bounds.width.isFinite, bounds.height.isFinite else { throw RecognitionError.invalidPage }
         return (bounds, ref.getDrawingTransform(.cropBox, rect: bounds, rotate: 0, preserveAspectRatio: true))
     }
 
@@ -79,21 +81,14 @@ public enum PageRecognizer {
                                engine: any TextRecognizer = VisionTextRecognizer()) throws -> PageRecognitionResult {
         guard let ref = page.pageRef else { throw RecognitionError.invalidPage }
         let (bounds, transform) = try geometry(for: page)
+        let hasAnnotations = page.hasVisibleAnnotations
         // Keep card-sized scans large enough for small lettering. Ordinary pages retain
         // the 216 DPI baseline; all renders remain capped at 16 MP.
-        let scale = min(max(3, 1600 / max(bounds.width, bounds.height)),
-                        sqrt(16_000_000 / (bounds.width * bounds.height)))
-        let width = max(1, Int(ceil(bounds.width * scale)))
-        let height = max(1, Int(ceil(bounds.height * scale)))
-        guard let bitmap = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
-            bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)
-        else { throw RecognitionError.renderingFailed }
-        bitmap.setFillColor(CGColor(gray: 1, alpha: 1))
-        bitmap.fill(CGRect(x: 0, y: 0, width: width, height: height))
-        bitmap.scaleBy(x: CGFloat(width) / bounds.width, y: CGFloat(height) / bounds.height)
-        bitmap.concatenate(transform)
-        bitmap.drawPDFPage(ref)
-        guard let image = bitmap.makeImage() else { throw RecognitionError.renderingFailed }
+        func render(includesAnnotations: Bool) throws -> CGImage {
+            try PageRenderer.render(page, region: bounds, transform: transform, minimumScale: 3,
+                                    pixelBudget: 16_000_000, includesAnnotations: includesAnnotations)
+        }
+        let image = try render(includesAnnotations: hasAnnotations)
         let recognized = try engine.recognize(image, pageSize: bounds.size)
         try Task.checkCancellation()
 
@@ -117,24 +112,38 @@ public enum PageRecognizer {
         }
         guard !additions.isEmpty else { return PageRecognitionResult(pdfData: nil, addedWordCount: 0) }
 
+        // Keep the source page's own boxes and rotation. Annotations, links, and bookmarks use
+        // those coordinates and stay valid when they are carried over to this page.
         let output = NSMutableData()
-        var mediaBox = bounds
+        var mediaBox = ref.getBoxRect(.mediaBox)
         guard let consumer = CGDataConsumer(data: output),
               let context = CGContext(consumer: consumer, mediaBox: &mediaBox, nil)
         else { throw RecognitionError.writingFailed }
-        context.beginPDFPage(nil)
+        context.beginPDFPage([kCGPDFContextMediaBox as String: boxData(mediaBox),
+                              kCGPDFContextCropBox as String: boxData(ref.getBoxRect(.cropBox))] as CFDictionary)
+        if !rebuildText { context.drawPDFPage(ref) }
+        context.concatenate(transform.inverted())
         if rebuildText {
-            context.draw(image, in: bounds)
-        } else {
-            context.saveGState()
-            context.concatenate(transform)
-            context.drawPDFPage(ref)
-            context.restoreGState()
+            // Annotations are carried over separately and must not be painted into the background too.
+            let background = hasAnnotations ? try render(includesAnnotations: false) : image
+            context.draw(PageRenderer.compressed(background), in: bounds)
         }
         for run in additions { drawInvisible(run, in: context) }
         context.endPDFPage()
         context.closePDF()
-        return PageRecognitionResult(pdfData: output as Data, addedWordCount: additions.count)
+        return PageRecognitionResult(pdfData: try rotated(output as Data, by: Int(ref.rotationAngle)),
+                                     addedWordCount: additions.count)
+    }
+
+    private static func boxData(_ box: CGRect) -> Data { withUnsafeBytes(of: box) { Data($0) } }
+
+    /// Core Graphics can write page boxes but not a page rotation.
+    private static func rotated(_ data: Data, by angle: Int) throws -> Data {
+        guard angle % 360 != 0 else { return data }
+        guard let document = PDFDocument(data: data), let page = document.page(at: 0) else { throw RecognitionError.writingFailed }
+        page.rotation = angle
+        guard let result = document.dataRepresentation() else { throw RecognitionError.writingFailed }
+        return result
     }
 
     private static func shouldRebuildScanText(_ page: PDFPage, recognized: [RecognizedRun],
