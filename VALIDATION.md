@@ -107,10 +107,13 @@ The built Mac app and the iPhone simulator app were then driven with real clicks
 Results on GitHub's macOS 15 runners:
 
 - Dragging from Finder works on an empty window and over an open PDF.
-- In a 300-page scan the first page was ready after 5 seconds. Memory peaked at 867 MB and the slowest accessibility response was 0.6 seconds during the 330 seconds measured, which covered about 190 pages.
+- A 300-page scan finished in 551 seconds, with the first page ready after about 5. Every page's text was in the saved copy exactly once, and reopening took 2 seconds. The slowest accessibility response in any run was 0.6 seconds.
+- During 200-page scans the memory footprint stayed between 200 and 230 MB, with only two live documents: the one on screen and the one being recognized. Resident size reads much higher (up to 1,150 MB) because it includes shared libraries and freed memory.
 - Quitting partway by Command-Q, by closing the window, or by script took about 1 second and kept every finished page.
 - A stamp, highlight, reply, form fields, links, bookmarks, a rotated and cropped page, a signed PDF, an owner-restricted PDF, a looping outline, extreme page sizes, and a truncated file caused no crash. A PDF that forbids copying was left alone.
 
 Known limits: a copy saved after OCR drops page labels, `UserUnit`, reply threading, and a digital signature's validity. The original file is never changed. Text near 45 degrees is treated as the nearest quarter turn.
+
+One iPhone simulator run lost the text typed into Search immediately after it opened. It did not recur in 27 further attempts, so no change was made.
 
 Still not covered: the private-document set and a physical iPhone or iPad.
