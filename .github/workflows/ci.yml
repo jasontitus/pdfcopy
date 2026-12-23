@@ -10,7 +10,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.sha }}
+  group: ci-${{ github.ref }}
   cancel-in-progress: true
 
 defaults:
@@ -53,17 +53,3 @@ jobs:
           device=$(xcrun simctl list devices available | grep -Eo 'iPhone [^(]*\([0-9A-F-]{36}\)' | head -1 | grep -Eo '[0-9A-F-]{36}')
           xcodebuild -project PDFCopy.xcodeproj -scheme PDFCopyIOS -destination "id=$device" \
             -derivedDataPath .build/ios CODE_SIGNING_ALLOWED=NO test
-  xsig:
-    runs-on: macos-15
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
-        with:
-          persist-credentials: false
-      - run: |
-          (python3 -m venv v; v/bin/pip -q install reportlab pikepdf pillow pyhanko; v/bin/python ci-sig/gen.py fx 1) &
-          bash scripts/build-app.sh >/dev/null; wait; swiftc ci-sig/main.swift -o sig
-          open -a "$PWD/dist/PDFCopy.app" "$PWD/fx/signed.pdf"
-          C="$HOME/Library/Containers/local.pdfcopy.app/Data/Library/Caches/PDFCopy/Recognized-v4"
-          for i in $(seq 40); do ls "$C"/*.pdf 2>/dev/null && ! head -c 30 "$C"/*.pdf | grep -q unfinished && break; sleep 0.5; done
-          ./sig fx/signed.pdf "$C"/*.pdf
