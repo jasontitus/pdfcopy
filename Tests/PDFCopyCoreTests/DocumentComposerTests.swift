@@ -220,10 +220,11 @@ final class DocumentComposerTests: XCTestCase {
         page.addAnnotation(comment); page.addAnnotation(popup); comment.popup = popup
         let data = try XCTUnwrap(document.dataRepresentation())
         func types(_ document: PDFDocument?) -> [String] { (document?.page(at: 0)?.annotations ?? []).map { $0.type ?? "" }.sorted() }
+        let resaved = PDFDocument(data: try XCTUnwrap(PDFDocument(data: data)?.dataRepresentation()))
         let composer = DocumentComposer(base: data)
         for _ in 0..<2 {
             let output = try await composer.apply(recognize(data, pages: [0])).document
-            XCTAssertEqual(types(output), types(PDFDocument(data: data)))
+            XCTAssertEqual(types(output), types(PDFDocument(data: data)), "Saving alone gives \(types(resaved))")
             XCTAssertEqual(output.page(at: 0)?.annotations.first { $0.type == "Text" }?.contents, "Remark")
         }
     }
@@ -242,6 +243,7 @@ final class DocumentComposerTests: XCTestCase {
                                                 pixelBudget: 300_000, includesAnnotations: annotations)
             return [UInt8](try XCTUnwrap(image.dataProvider?.data) as Data)
         }
-        XCTAssertLessThan(difference(images[0], images[1]), 0.005)
+        XCTAssertLessThan(difference(images[0], images[1]), 0.005,
+                          "\(bounds) \(transform) \(page.bounds(for: .cropBox)) \(page.transform(for: .cropBox))")
     }
 }

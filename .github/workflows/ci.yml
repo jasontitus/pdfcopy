@@ -31,8 +31,11 @@ jobs:
       - name: Test
         run: swift test
       - name: Build app bundle
+        # A failing test should not hide a packaging problem.
+        if: ${{ !cancelled() }}
         run: bash scripts/build-app.sh
       - name: Open a scanned PDF in the built app
+        if: ${{ !cancelled() }}
         run: bash scripts/smoke-test.sh
 
   ios:

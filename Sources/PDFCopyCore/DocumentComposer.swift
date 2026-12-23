@@ -28,15 +28,9 @@ public actor DocumentComposer {
             for (index, source) in sources {
                 guard let old = staging.page(at: index), let new = source.page(at: 0)?.copy() as? PDFPage
                 else { throw RecognitionError.writingFailed }
-                let annotations = old.annotations
                 staging.removePage(at: index)
                 staging.insert(new, at: index)
-                for annotation in annotations {
-                    old.removeAnnotation(annotation)
-                    // Adding a comment can bring its pop-up along.
-                    if annotation.type == "Popup", new.annotations.contains(where: { $0 === annotation }) { continue }
-                    new.addAnnotation(annotation)
-                }
+                Self.moveAnnotations(from: old, to: new)
             }
             for destination in destinations {
                 guard let page = staging.page(at: destination.index) else { continue }
@@ -59,6 +53,18 @@ public actor DocumentComposer {
             guard let password, document.unlock(withPassword: password) else { throw RecognitionError.writingFailed }
         }
         return document
+    }
+
+    private static func moveAnnotations(from old: PDFPage, to new: PDFPage) {
+        let annotations = old.annotations
+        let popups = annotations.filter { $0.type == "Popup" }
+        let owners = annotations.compactMap { annotation in annotation.popup.map { (annotation, $0) } }
+        annotations.forEach(old.removeAnnotation)
+        for annotation in annotations where annotation.type != "Popup" { new.addAnnotation(annotation) }
+        // PDFKit gives a comment a pop-up when it is added. Keep exactly the original ones.
+        for popup in new.annotations where popup.type == "Popup" { new.removeAnnotation(popup) }
+        popups.forEach(new.addAnnotation)
+        for (annotation, popup) in owners where annotation.popup !== popup { annotation.popup = popup }
     }
 
     private struct Destination {

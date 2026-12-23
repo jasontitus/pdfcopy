@@ -26,7 +26,9 @@ enum PageRenderer {
         bitmap.scaleBy(x: CGFloat(width) / region.width, y: CGFloat(height) / region.height)
         bitmap.translateBy(x: -region.minX, y: -region.minY)
         if includesAnnotations {
-            // PDFKit applies the crop and rotation itself.
+            // PDFKit applies its own crop and rotation. They differ from Core Graphics' when a
+            // crop box extends past the page, so replace them with the shared transform.
+            bitmap.concatenate(page.transform(for: .cropBox).inverted().concatenating(transform))
             page.draw(with: .cropBox, to: bitmap)
         } else {
             bitmap.concatenate(transform)
