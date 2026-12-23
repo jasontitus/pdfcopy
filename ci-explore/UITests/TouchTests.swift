@@ -22,13 +22,28 @@ final class TouchTests: XCTestCase {
             if copy.isEnabled { let s = app.staticTexts["Selected text"].firstMatch; hits.append("\(y):\(s.exists ? String(describing: s.value ?? s.label) : "?")"); if hits.count == 1 { shot("6-selected") } }
         }
         print("HITS \(hits)"); XCTAssertFalse(hits.isEmpty); XCTAssertFalse(copy.isEnabled, "blank taps clear")
-        app.buttons["Search"].firstMatch.tap(); let field = app.textFields["pdfSearchField"]; XCTAssertTrue(field.waitForExistence(timeout: 5)); field.typeText("sentence")
-        sleep(2); print("COUNT \(app.staticTexts["searchCount"].label)"); shot("7-search")
-        XCUIDevice.shared.press(.home); sleep(2); app.activate(); sleep(2); shot("8-back"); XCTAssertTrue(ready.exists)
+        app.buttons["Search"].firstMatch.tap(); let field = app.textFields["pdfSearchField"]; XCTAssertTrue(field.waitForExistence(timeout: 5)); XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5)); sleep(2); field.typeText("sentence")
+        sleep(2); XCTAssertEqual(field.value as? String, "sentence"); print("COUNT \(app.staticTexts["searchCount"].label)"); shot("7-search")
+        XCUIDevice.shared.press(.home); sleep(2); app.activate(); sleep(4); shot("8-back"); print("RESULT close frame \(app.buttons["Close search"].frame)"); XCTAssertTrue(ready.exists)
         app.buttons["Close search"].tap(); app.buttons["More"].tap(); sleep(1); shot("9-more")
         app.buttons["Recognize Area…"].tap(); sleep(1)
         window.coordinate(withNormalizedOffset: CGVector(dx: 0.08, dy: 0.3)).press(forDuration: 0.1, thenDragTo: window.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)))
         sleep(5); shot("10-area")
         XCTAssertTrue(app.staticTexts["Text from area"].exists || app.alerts.firstMatch.exists)
+    }
+    func testTyping() throws {
+        let app = XCUIApplication(); app.launch(); app.buttons["Open PDF…"].tap(); sleep(3)
+        let file = app.cells.containing(NSPredicate(format: "label CONTAINS 'Sample'")).firstMatch
+        if !file.waitForExistence(timeout: 5) {
+            for b in ["Browse", "On My iPhone", "PDFCopy"] { for q in [app.buttons[b], app.tabBars.buttons[b], app.cells[b], app.staticTexts[b]] where q.firstMatch.exists && q.firstMatch.isHittable { q.firstMatch.tap(); sleep(2); break }; if file.exists { break } }
+        }
+        file.tap(); XCTAssertTrue(app.staticTexts["pageReadiness"].waitForExistence(timeout: 15)); sleep(6)
+        for pause in [0, 0, 0, 2, 2, 2] as [UInt32] {
+            app.buttons["Search"].firstMatch.tap()
+            let field = app.textFields["pdfSearchField"]; XCTAssertTrue(field.waitForExistence(timeout: 5)); sleep(pause)
+            field.typeText("sentence"); sleep(2)
+            print("RESULT typing pause=\(pause) value=\(field.value ?? "nil") count=\(app.staticTexts["searchCount"].label)")
+            app.buttons["Close search"].tap(); sleep(1)
+        }
     }
 }

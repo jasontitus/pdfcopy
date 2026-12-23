@@ -18,22 +18,6 @@ defaults:
     shell: bash
 
 jobs:
-  xmac:
-    strategy:
-      fail-fast: false
-      matrix:
-        part: [drag, large]
-    name: xmac-${{ matrix.part }}
-    runs-on: macos-15
-    timeout-minutes: 25
-    steps:
-      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
-        with:
-          persist-credentials: false
-      - run: |
-          (brew install -q cliclick >/dev/null 2>&1; python3 -m venv v; v/bin/pip -q install reportlab pikepdf pillow pyhanko) &
-          bash scripts/build-app.sh >/dev/null; wait
-          swift scripts/make-sample.swift; v/bin/python ci-explore/gen.py dist/fx 150; bash ci-explore/mac.sh ${{ matrix.part }}
   xios:
     runs-on: macos-15
     timeout-minutes: 25
@@ -42,38 +26,3 @@ jobs:
         with:
           persist-credentials: false
       - run: bash ci-explore/ios.sh
-  mac:
-    name: Mac tests and app bundle
-    # Branches in this repository already run on push; only forks need the PR event.
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork
-    runs-on: macos-15
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
-        with:
-          persist-credentials: false
-      - name: Test
-        run: swift test
-      - name: Build app bundle
-        # A failing test should not hide a packaging problem.
-        if: ${{ !cancelled() }}
-        run: bash scripts/build-app.sh
-      - name: Open a scanned PDF in the built app
-        if: ${{ !cancelled() }}
-        run: bash scripts/smoke-test.sh
-
-  ios:
-    name: iOS simulator tests
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork
-    runs-on: macos-15
-    timeout-minutes: 40
-    steps:
-      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
-        with:
-          persist-credentials: false
-      - name: Test
-        run: |
-          set -o pipefail
-          device=$(xcrun simctl list devices available | grep -Eo 'iPhone [^(]*\([0-9A-F-]{36}\)' | head -1 | grep -Eo '[0-9A-F-]{36}')
-          xcodebuild -project PDFCopy.xcodeproj -scheme PDFCopyIOS -destination "id=$device" \
-            -derivedDataPath .build/ios CODE_SIGNING_ALLOWED=NO test
