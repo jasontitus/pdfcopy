@@ -9,8 +9,25 @@ public struct RecognizedRun {
     /// Coordinates in the rendered page, in PDF points with a bottom-left origin.
     public let bounds: CGRect
     public let confidence: Float
-    public init(text: String, bounds: CGRect, confidence: Float = 1) {
+    /// Counterclockwise quarter turns from left-to-right to the direction the text reads in:
+    /// 1 reads up the page, 2 is upside down, 3 reads down the page.
+    public let quarterTurns: Int
+    public init(text: String, bounds: CGRect, confidence: Float = 1, quarterTurns: Int = 0) {
         self.text = text; self.bounds = bounds; self.confidence = confidence
+        self.quarterTurns = ((quarterTurns % 4) + 4) % 4
+    }
+
+    /// Turns coordinates so that this run reads left to right with its origin at a corner of its box.
+    var uprightTransform: CGAffineTransform {
+        switch quarterTurns {
+        case 1: return CGAffineTransform(a: 0, b: 1, c: -1, d: 0, tx: bounds.maxX, ty: bounds.minY)
+        case 2: return CGAffineTransform(a: -1, b: 0, c: 0, d: -1, tx: bounds.maxX, ty: bounds.maxY)
+        case 3: return CGAffineTransform(a: 0, b: -1, c: 1, d: 0, tx: bounds.minX, ty: bounds.maxY)
+        default: return CGAffineTransform(translationX: bounds.minX, y: bounds.minY)
+        }
+    }
+    var uprightSize: CGSize {
+        quarterTurns % 2 == 0 ? bounds.size : CGSize(width: bounds.height, height: bounds.width)
     }
 }
 
@@ -37,10 +54,14 @@ public struct VisionTextRecognizer: TextRecognizer {
                 guard let range = Range(match.range, in: string),
                       let box = try? candidate.boundingBox(for: range) else { continue }
                 let normalized = box.boundingBox
+                // The corners follow the text, so the bottom edge gives the reading direction.
+                let dx = (box.bottomRight.x - box.bottomLeft.x) * pageSize.width
+                let dy = (box.bottomRight.y - box.bottomLeft.y) * pageSize.height
+                let turns = Int((atan2(dy, dx) / (.pi / 2)).rounded())
                 runs.append(RecognizedRun(text: String(string[range]), bounds: CGRect(
                     x: normalized.minX * pageSize.width, y: normalized.minY * pageSize.height,
                     width: normalized.width * pageSize.width, height: normalized.height * pageSize.height),
-                    confidence: candidate.confidence))
+                    confidence: candidate.confidence, quarterTurns: turns))
             }
             return runs
         }
@@ -185,8 +206,8 @@ public enum PageRecognizer {
             - CTLineGetTrailingWhitespaceWidth(line))
         guard width > 0, ascent + descent > 0 else { return }
         context.saveGState()
-        context.translateBy(x: run.bounds.minX, y: run.bounds.minY)
-        context.scaleBy(x: run.bounds.width / width, y: run.bounds.height / (ascent + descent))
+        context.concatenate(run.uprightTransform)
+        context.scaleBy(x: run.uprightSize.width / width, y: run.uprightSize.height / (ascent + descent))
         context.textMatrix = .identity
         context.textPosition = CGPoint(x: 0, y: descent)
         context.setTextDrawingMode(.invisible)

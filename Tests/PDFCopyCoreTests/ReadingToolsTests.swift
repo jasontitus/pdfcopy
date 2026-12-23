@@ -87,4 +87,39 @@ final class ReadingToolsTests: XCTestCase {
             XCTAssertEqual(recorder.size.height, angle % 180 == 0 ? 40 : 180, accuracy: 0.01)
         }
     }
+
+    /// Scans of landscape tables and figures often have text that reads up or down the page.
+    func testSidewaysTextIsSelectableSearchableAndInReadingOrder() throws {
+        let side: CGFloat = 600
+        for turns in 0..<4 {
+            for rotation in [0, 90] {
+                let label = "\(turns) quarter turns, page rotation \(rotation)"
+                // The text is placed upright in a square and turned around the square's center.
+                let turn = CGAffineTransform(translationX: side / 2, y: side / 2)
+                    .rotated(by: CGFloat(turns) * .pi / 2).translatedBy(x: -side / 2, y: -side / 2)
+                let bitmap = try XCTUnwrap(CGContext(data: nil, width: 1800, height: 1800, bitsPerComponent: 8, bytesPerRow: 0,
+                    space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue))
+                bitmap.setFillColor(CGColor(gray: 1, alpha: 1)); bitmap.fill(CGRect(x: 0, y: 0, width: 1800, height: 1800))
+                bitmap.scaleBy(x: 3, y: 3); bitmap.concatenate(turn)
+                draw("Scanned paragraph number two", x: 80, y: 400, size: 24, in: bitmap)
+                draw("Quarterly figures and remarks", x: 80, y: 350, size: 24, in: bitmap)
+                let data = NSMutableData(); var box = CGRect(x: 0, y: 0, width: side, height: side)
+                let pdf = try XCTUnwrap(CGContext(consumer: XCTUnwrap(CGDataConsumer(data: data)), mediaBox: &box, nil))
+                pdf.beginPDFPage(nil); pdf.draw(try XCTUnwrap(bitmap.makeImage()), in: box); pdf.endPDFPage(); pdf.closePDF()
+                let source = try XCTUnwrap(PDFDocument(data: data as Data)), scan = try XCTUnwrap(source.page(at: 0))
+                scan.rotation = rotation
+                let output = try XCTUnwrap(PDFDocument(data: XCTUnwrap(PageRecognizer.process(scan).pdfData, label)))
+                let page = try XCTUnwrap(output.page(at: 0)), text = try XCTUnwrap(page.string)
+                for phrase in ["Scanned paragraph number two", "Quarterly figures and remarks"] {
+                    XCTAssertEqual(TextMatcher.ranges(of: phrase, in: text).count, 1, "\(label): \(text.debugDescription)")
+                }
+                // "Quarterly" is about 100 points wide, starting at x 80.
+                let word = PreciseTextSelection.word(on: page, at: CGPoint(x: 130, y: 358).applying(turn))
+                XCTAssertEqual(word?.string, "Quarterly", label)
+                let region = try RegionRecognizer.text(from: RegionRecognizer.recognize(scan, region: box))
+                XCTAssertEqual(region, "Scanned paragraph number two\nQuarterly figures and remarks", label)
+                withExtendedLifetime((source, output)) {}
+            }
+        }
+    }
 }
